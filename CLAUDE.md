@@ -9,6 +9,6 @@ them, and a server-rendered page lists them. `README.md` holds the API and the s
   and deletes a note from its queue only on `"complete": true`.
 - The page lives behind a reverse proxy under a path prefix. Write links root-absolute
   (`href="/..."`, `action="/..."`, `src="/..."`) and never build URLs in script from
-  `location`; the proxy rewrites HTML attributes, not JavaScript.
+  `location`; the proxy rewrites HTML attributes, not JavaScript (the recorder takes its base from its form's `action`).
 - No secret has a default. The deployment (Docker Compose on the Pi) provides them; this repo
   holds code only, no notes and no keys.

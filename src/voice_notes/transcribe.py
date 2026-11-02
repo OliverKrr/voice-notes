@@ -11,12 +11,12 @@ import threading
 import httpx
 
 from .config import Config
-from .store import Store
+from .store import FORMATS, Store
 
 log = logging.getLogger(__name__)
 
 
-def transcribe(cfg: Config, audio: bytes) -> str:
+def transcribe(cfg: Config, audio: bytes, fmt: str = "ogg") -> str:
     data = {"model": cfg.stt_model, "response_format": "json"}
     if cfg.stt_language:
         data["language"] = cfg.stt_language
@@ -24,7 +24,7 @@ def transcribe(cfg: Config, audio: bytes) -> str:
         f"{cfg.stt_url}/audio/transcriptions",
         headers={"Authorization": f"Bearer {cfg.stt_key}"},
         data=data,
-        files={"file": ("note.ogg", audio, "audio/ogg")},
+        files={"file": (f"note.{fmt}", audio, FORMATS[fmt])},
         timeout=120,
     )
     r.raise_for_status()
@@ -58,7 +58,7 @@ class Worker:
             self._store.mark_failed(note_id, "no transcription key configured")
             return
         try:
-            text = self._fn(self._cfg, self._store.audio_path(note_id).read_bytes())
+            text = self._fn(self._cfg, self._store.audio_path(note_id).read_bytes(), note.fmt)
         except Exception as e:  # any failure leaves the audio and shows a retry button
             log.warning("transcription of %s failed: %s", note_id, e)
             self._store.mark_failed(note_id, _short(e))

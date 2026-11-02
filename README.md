@@ -21,7 +21,9 @@ Every `/api` call needs `Authorization: Bearer <NOTES_UPLOAD_TOKEN>`.
 (`NOTES_PROXY_HEADER`, default `X-Notes-Proxy-Secret`, equal to `NOTES_PROXY_SECRET`). An
 authenticating reverse proxy adds it and maps the page under its own path prefix; the page's
 links are root-absolute and the proxy rewrites them. `/settings` shows the upload URL and token
-for the watch app's settings.
+for the watch app's settings. The page also records: its Record button uses the browser's
+MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
+part logic as the API, behind the proxy instead of the token.
 
 ## Install on the phone
 

@@ -16,6 +16,8 @@ from pathlib import Path
 NOTE_ID = re.compile(r"^[A-Za-z0-9-]{1,40}$")
 MAX_PARTS = 400
 MAX_PART_BYTES = 64 * 1024
+# Container formats a note may arrive in: the watch sends Ogg, Chrome's recorder WebM.
+FORMATS = {"ogg": "audio/ogg", "webm": "audio/webm"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
@@ -27,7 +29,8 @@ CREATE TABLE IF NOT EXISTS notes (
     status TEXT NOT NULL,
     size_bytes INTEGER NOT NULL DEFAULT 0,
     transcript TEXT NOT NULL DEFAULT '',
-    error TEXT NOT NULL DEFAULT ''
+    error TEXT NOT NULL DEFAULT '',
+    fmt TEXT NOT NULL DEFAULT 'ogg'
 );
 """
 
@@ -50,6 +53,7 @@ class Note:
     size_bytes: int
     transcript: str
     error: str
+    fmt: str = "ogg"
 
 
 @dataclass
@@ -72,14 +76,27 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(notes)")}
+        if "fmt" not in cols:  # databases from before web recording
+            self._db.execute("ALTER TABLE notes ADD COLUMN fmt TEXT NOT NULL DEFAULT 'ogg'")
+            self._db.commit()
 
     # ---- upload ----
 
     def put_part(
-        self, note_id: str, n: int, total: int, recorded_at: int, duration_s: int, body: bytes
+        self,
+        note_id: str,
+        n: int,
+        total: int,
+        recorded_at: int,
+        duration_s: int,
+        body: bytes,
+        fmt: str = "ogg",
     ) -> PartResult:
         if not NOTE_ID.match(note_id):
             raise StoreError("bad note id")
+        if fmt not in FORMATS:
+            raise StoreError("bad format")
         if not 1 <= total <= MAX_PARTS or not 0 <= n < total:
             raise StoreError("bad part number")
         if not body or len(body) > MAX_PART_BYTES:
@@ -89,8 +106,8 @@ class Store:
             if note is None:
                 self._db.execute(
                     "INSERT INTO notes (id, recorded_at, duration_s, parts_total, received_at,"
-                    " status) VALUES (?, ?, ?, ?, ?, ?)",
-                    (note_id, recorded_at, duration_s, total, int(time.time()), RECEIVING),
+                    " status, fmt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (note_id, recorded_at, duration_s, total, int(time.time()), RECEIVING, fmt),
                 )
                 self._db.commit()
             elif note.parts_total != total:
@@ -106,12 +123,12 @@ class Store:
             have = sorted(int(p.stem) for p in part_dir.glob("*.bin"))
             if len(have) < total:
                 return PartResult(len(have), total, False)
-            self._join(note_id, total)
+            self._join(note_id, total, note.fmt if note else fmt)
             return PartResult(total, total, True, joined=True)
 
-    def _join(self, note_id: str, total: int) -> None:
+    def _join(self, note_id: str, total: int, fmt: str) -> None:
         part_dir = self.parts_dir / note_id
-        out = self.audio_dir / f"{note_id}.ogg"
+        out = self.audio_dir / f"{note_id}.{fmt}"
         tmp = out.with_suffix(".tmp")
         with tmp.open("wb") as f:
             for i in range(total):
@@ -153,7 +170,8 @@ class Store:
         return [r["id"] for r in rows]
 
     def audio_path(self, note_id: str) -> Path:
-        return self.audio_dir / f"{note_id}.ogg"
+        note = self.get(note_id)
+        return self.audio_dir / f"{note_id}.{note.fmt if note else 'ogg'}"
 
     # ---- changes ----
 
@@ -182,6 +200,8 @@ class Store:
 
     def delete(self, note_id: str) -> None:
         with self._lock:
+            note = self._get(note_id)
             self._db.execute("DELETE FROM notes WHERE id = ?", (note_id,))
             self._db.commit()
-            self.audio_path(note_id).unlink(missing_ok=True)
+            if note:
+                (self.audio_dir / f"{note_id}.{note.fmt}").unlink(missing_ok=True)

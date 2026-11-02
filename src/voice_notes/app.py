@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import pages
 from .config import Config
-from .store import NOTE_ID, Store, StoreError
+from .store import FORMATS, NOTE_ID, Store, StoreError
 from .transcribe import Worker
 
 
@@ -94,13 +94,12 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
 
     # ---- watch API ----
 
-    @app.post("/api/notes/{note_id}/parts/{n}", dependencies=[Depends(require_token)])
-    async def put_part(
-        note_id: str, n: int, request: Request, total: int, recorded: int = 0, duration: int = 0
+    async def receive_part(
+        note_id: str, n: int, request: Request, total: int, recorded: int, duration: int, fmt: str
     ) -> JSONResponse:
         body = await request.body()
         try:
-            res = store.put_part(note_id, n, total, recorded, duration, body)
+            res = store.put_part(note_id, n, total, recorded, duration, body, fmt)
         except StoreError as e:
             raise HTTPException(400, str(e)) from e
         if res.joined:
@@ -109,6 +108,18 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         return JSONResponse(
             {"id": note_id, "received": res.received, "total": res.total, "complete": res.complete}
         )
+
+    @app.post("/api/notes/{note_id}/parts/{n}", dependencies=[Depends(require_token)])
+    async def put_part(
+        note_id: str,
+        n: int,
+        request: Request,
+        total: int,
+        recorded: int = 0,
+        duration: int = 0,
+        fmt: str = "ogg",
+    ) -> JSONResponse:
+        return await receive_part(note_id, n, request, total, recorded, duration, fmt)
 
     @app.get("/api/notes", dependencies=[Depends(require_token)])
     def list_notes(since: int = 0) -> list[dict]:
@@ -136,10 +147,23 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     def settings() -> str:
         return pages.settings(cfg.public_upload_url, cfg.upload_token, cfg.public_static_url)
 
+    # The page's own recorder (behind the proxy's login) uploads through the same part logic.
+    @app.post("/notes/{note_id}/parts/{n}", dependencies=[Depends(require_proxy)])
+    async def put_part_from_page(
+        note_id: str,
+        n: int,
+        request: Request,
+        total: int,
+        recorded: int = 0,
+        duration: int = 0,
+        fmt: str = "webm",
+    ) -> JSONResponse:
+        return await receive_part(note_id, n, request, total, recorded, duration, fmt)
+
     @app.get("/notes/{note_id}/audio", dependencies=[Depends(require_proxy)])
     def audio(note_id: str) -> FileResponse:
-        note_or_404(note_id)
-        return FileResponse(store.audio_path(note_id), media_type="audio/ogg")
+        note = note_or_404(note_id)
+        return FileResponse(store.audio_path(note_id), media_type=FORMATS[note.fmt])
 
     @app.post("/notes/{note_id}/transcript", dependencies=[Depends(require_proxy)])
     def edit(note_id: str, transcript: str = Form("")) -> RedirectResponse:

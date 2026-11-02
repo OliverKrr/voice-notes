@@ -31,7 +31,7 @@ def env(tmp_path):
     store = Store(tmp_path)
     calls = []
 
-    def fake(_cfg, audio):
+    def fake(_cfg, audio, _fmt="ogg"):
         calls.append(audio)
         return "hallo welt"
 
@@ -120,7 +120,7 @@ def test_edit_retry_delete(env):
 def test_failed_transcription_keeps_audio(env):
     client, store, _ = env
 
-    def boom(_cfg, _audio):
+    def boom(_cfg, _audio, _fmt="ogg"):
         raise RuntimeError("422 bad audio")
 
     put(client, "n8", 0, 1, b"OggS")
@@ -159,3 +159,49 @@ def test_install_files_are_public(env):
         '<link rel="manifest" href="https://example.test/notes/static/manifest.webmanifest">'
         in page
     )
+
+
+def test_page_recorder_uploads_webm(env):
+    client, store, calls = env
+    assert 'id="rec"' in client.get("/", headers=PROXY).text
+    r = client.post(
+        "/notes/web1-1/parts/0",
+        params={"total": 1, "recorded": 1_760_000_000, "duration": 5, "fmt": "webm"},
+        content=b"\x1aE\xdf\xa3webm",
+    )
+    assert r.status_code == 403  # the page route needs the proxy header
+    r = client.post(
+        "/notes/web1-1/parts/0",
+        params={"total": 1, "recorded": 1_760_000_000, "duration": 5, "fmt": "webm"},
+        content=b"\x1aE\xdf\xa3webm",
+        headers=PROXY,
+    )
+    assert r.json()["complete"] is True
+    assert store.audio_path("web1-1").name == "web1-1.webm"
+    audio = client.get("/notes/web1-1/audio", headers=PROXY)
+    assert audio.headers["content-type"] == "audio/webm" and audio.content.startswith(b"\x1aE")
+    assert store.get("web1-1").transcript == "hallo welt"
+    bad = put(client, "x1", 0, 1, b"x").status_code  # ogg default still fine
+    assert bad == 200
+    r = client.post(
+        "/api/notes/x2/parts/0", params={"total": 1, "fmt": "mp3"}, content=b"x", headers=TOKEN
+    )
+    assert r.status_code == 400
+
+
+def test_old_database_gains_fmt_column(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "notes.db")
+    db.executescript(
+        "CREATE TABLE notes (id TEXT PRIMARY KEY, recorded_at INTEGER NOT NULL,"
+        " duration_s INTEGER NOT NULL, parts_total INTEGER NOT NULL,"
+        " received_at INTEGER NOT NULL, status TEXT NOT NULL,"
+        " size_bytes INTEGER NOT NULL DEFAULT 0, transcript TEXT NOT NULL DEFAULT '',"
+        " error TEXT NOT NULL DEFAULT '');"
+        "INSERT INTO notes VALUES ('old', 1, 2, 1, 3, 'done', 4, 'hi', '');"
+    )
+    db.commit()
+    db.close()
+    store = Store(tmp_path)
+    assert store.get("old").fmt == "ogg" and store.audio_path("old").name == "old.ogg"

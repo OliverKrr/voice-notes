@@ -28,7 +28,91 @@ button { font:inherit; padding:6px 14px; border-radius:8px; border:1px solid var
 button.danger { color:var(--danger); border-color:var(--danger); }
 .status { color:var(--muted); font-style:italic; }
 .error { color:var(--danger); font-size:.9rem; }
+.recorder { display:flex; align-items:center; gap:12px; }
+button.big { font-size:1.1rem; padding:10px 22px; }
+button:disabled { opacity:.5; }
 code { word-break: break-all; background:var(--card); padding:2px 4px; border-radius:4px; }
+"""
+
+# The page's recorder. Its upload base comes from the form's action, an attribute the proxy has
+# already moved onto its prefix; script never builds URLs from location.
+RECORD_JS = """
+var rec = document.getElementById('rec');
+if (rec && window.MediaRecorder && navigator.mediaDevices) {
+  var base = rec.action.replace(/\\/notes\\/new\\/parts$/, '');
+  var btn = rec.querySelector('button'), out = rec.querySelector('.status');
+  var mr, chunks, started, timer, pending = null;
+  var clock = function () {
+    var s = Math.round((Date.now() - started) / 1000);
+    out.textContent = 'Recording ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+  btn.addEventListener('click', async function (e) {
+    e.preventDefault();
+    if (pending) { upload(pending.blob, pending.dur); return; }
+    if (mr && mr.state === 'recording') { mr.stop(); return; }
+    var stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (err) { out.textContent = 'Microphone blocked: ' + err.message; return; }
+    var type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus']
+      .find(function (t) { return MediaRecorder.isTypeSupported(t); }) || '';
+    mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 24000 } : {});
+    chunks = [];
+    mr.ondataavailable = function (ev) { if (ev.data.size) chunks.push(ev.data); };
+    mr.onstop = function () {
+      clearInterval(timer);
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      btn.classList.remove('danger');
+      upload(new Blob(chunks, { type: mr.mimeType }), Math.round((Date.now() - started) / 1000));
+    };
+    mr.start(1000);
+    started = Date.now();
+    btn.textContent = 'Stop';
+    btn.classList.add('danger');
+    clock();
+    timer = setInterval(clock, 500);
+  });
+  async function upload(blob, dur) {
+    pending = null;
+    btn.disabled = true;
+    var fmt = blob.type.indexOf('ogg') >= 0 ? 'ogg' : 'webm';
+    var id = 'web' + Math.floor(started / 1000) + '-' + Math.floor(Math.random() * 100000);
+    var size = 60 * 1024, total = Math.max(1, Math.ceil(blob.size / size));
+    for (var i = 0; i < total; i++) {
+      out.textContent = 'Uploading ' + (i + 1) + '/' + total;
+      var url = base + '/notes/' + id + '/parts/' + i + '?total=' + total + '&recorded=' +
+        Math.floor(started / 1000) + '&duration=' + dur + '&fmt=' + fmt;
+      for (var attempt = 0; ; attempt++) {
+        try {
+          var r = await fetch(url, { method: 'POST', body: blob.slice(i * size, (i + 1) * size),
+            credentials: 'same-origin' });
+          if (r.ok) break;
+          throw new Error('HTTP ' + r.status);
+        } catch (err) {
+          if (attempt < 2) {
+            await new Promise(function (res) { setTimeout(res, 1500); });
+            continue;
+          }
+          out.textContent = 'Upload failed (' + err.message + '); the recording is kept here.';
+          pending = { blob: blob, dur: dur };
+          btn.textContent = 'Retry upload';
+          btn.disabled = false;
+          return;
+        }
+      }
+    }
+    location.reload();
+  }
+} else if (rec) {
+  rec.querySelector('.status').textContent = 'This browser cannot record audio.';
+  rec.querySelector('button').hidden = true;
+}
+// While a note is transcribing, refresh now and then, unless someone is typing or recording.
+if (document.querySelector('.status-pending')) {
+  setInterval(function () {
+    var busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+    if (!busy && !(typeof mr !== 'undefined' && mr && mr.state === 'recording')) location.reload();
+  }, 8000);
+}
 """
 
 SHARE_JS = """
@@ -40,7 +124,8 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
     var data = { title: 'Voice note', text: text };
     if (b.dataset.share === 'audio') {
       var blob = await (await fetch(card.querySelector('audio').src)).blob();
-      var file = new File([blob], card.id + '.ogg', { type: 'audio/ogg' });
+      var ext = blob.type.indexOf('webm') >= 0 ? '.webm' : '.ogg';
+      var file = new File([blob], card.id + ext, { type: blob.type || 'audio/ogg' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file];
     }
     try { await navigator.share(data); } catch (e) { /* dismissed */ }
@@ -63,7 +148,7 @@ def _page(title: str, body: str, static_url: str = "") -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="theme-color" content="#121212">'
         f"{install}<title>{escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><main>{body}</main><script>{SHARE_JS}</script></body></html>"
+        f"<body><main>{body}</main><script>{SHARE_JS}{RECORD_JS}</script></body></html>"
     )
 
 
@@ -78,7 +163,7 @@ def _note(n: Note, when: Callable[[int], str]) -> str:
     elif n.status == FAILED:
         status = f'<p class="error">Transcription failed: {escape(n.error)}</p>'
     else:
-        status = '<p class="status">Transcribing…</p>'
+        status = '<p class="status status-pending">Transcribing…</p>'
     retry = (
         f'<form method="post" action="/notes/{nid}/retry"><button>Transcribe again</button></form>'
         if n.status in (DONE, FAILED)
@@ -106,7 +191,11 @@ def _note(n: Note, when: Callable[[int], str]) -> str:
 def index(notes: list[Note], when: Callable[[int], str], static_url: str = "") -> str:
     items = "".join(_note(n, when) for n in notes) or "<p>No notes yet.</p>"
     head = '<header><h1>Voice notes</h1><a href="/settings">Watch setup</a></header>'
-    return _page("Voice notes", head + items, static_url)
+    recorder = (
+        '<form class="note recorder" id="rec" method="post" action="/notes/new/parts">'
+        '<button class="big">Record</button> <span class="status"></span></form>'
+    )
+    return _page("Voice notes", head + recorder + items, static_url)
 
 
 def settings(upload_url: str, token: str, static_url: str = "") -> str:
