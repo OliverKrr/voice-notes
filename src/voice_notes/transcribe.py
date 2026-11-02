@@ -61,6 +61,13 @@ class Worker:
             text = self._fn(self._cfg, self._store.audio_path(note_id).read_bytes())
         except Exception as e:  # any failure leaves the audio and shows a retry button
             log.warning("transcription of %s failed: %s", note_id, e)
-            self._store.mark_failed(note_id, str(e)[:300])
+            self._store.mark_failed(note_id, _short(e))
             return
         self._store.set_transcript(note_id, text)
+
+
+def _short(e: Exception) -> str:
+    """One line for the page: the HTTP status and the start of the API's answer."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code}: {e.response.text.strip()[:160]}"
+    return str(e).splitlines()[0][:200] if str(e) else type(e).__name__
