@@ -1,0 +1,187 @@
+"""Notes on disk: one SQLite table for metadata, one Ogg file per note, parts until complete.
+
+A note arrives as numbered parts (the watch uploads in pieces it can hold in memory). Every part
+write is idempotent, so the watch may resend anything it did not see acknowledged. When the last
+missing part lands, the parts are joined into `audio/<id>.ogg` and the note waits for
+transcription.
+"""
+
+import re
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+NOTE_ID = re.compile(r"^[A-Za-z0-9-]{1,40}$")
+MAX_PARTS = 400
+MAX_PART_BYTES = 64 * 1024
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    recorded_at INTEGER NOT NULL,
+    duration_s INTEGER NOT NULL,
+    parts_total INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    transcript TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+);
+"""
+
+# receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
+RECEIVING, STORED, DONE, FAILED = "receiving", "stored", "done", "failed"
+
+
+class StoreError(ValueError):
+    """A request the store refuses; the message goes back to the client."""
+
+
+@dataclass
+class Note:
+    id: str
+    recorded_at: int
+    duration_s: int
+    parts_total: int
+    received_at: int
+    status: str
+    size_bytes: int
+    transcript: str
+    error: str
+
+
+@dataclass
+class PartResult:
+    received: int
+    total: int
+    complete: bool
+    # True only for the call whose part completed the note.
+    joined: bool = False
+
+
+class Store:
+    def __init__(self, data_dir: Path):
+        self.audio_dir = data_dir / "audio"
+        self.parts_dir = data_dir / "parts"
+        self.audio_dir.mkdir(parents=True, exist_ok=True)
+        self.parts_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(data_dir / "notes.db", check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.executescript(SCHEMA)
+
+    # ---- upload ----
+
+    def put_part(
+        self, note_id: str, n: int, total: int, recorded_at: int, duration_s: int, body: bytes
+    ) -> PartResult:
+        if not NOTE_ID.match(note_id):
+            raise StoreError("bad note id")
+        if not 1 <= total <= MAX_PARTS or not 0 <= n < total:
+            raise StoreError("bad part number")
+        if not body or len(body) > MAX_PART_BYTES:
+            raise StoreError("bad part size")
+        with self._lock:
+            note = self._get(note_id)
+            if note is None:
+                self._db.execute(
+                    "INSERT INTO notes (id, recorded_at, duration_s, parts_total, received_at,"
+                    " status) VALUES (?, ?, ?, ?, ?, ?)",
+                    (note_id, recorded_at, duration_s, total, int(time.time()), RECEIVING),
+                )
+                self._db.commit()
+            elif note.parts_total != total:
+                raise StoreError("part count differs from the first part")
+            elif note.status != RECEIVING:
+                # Already joined: a late resend of a part the watch never saw acknowledged.
+                return PartResult(total, total, True)
+            part_dir = self.parts_dir / note_id
+            part_dir.mkdir(exist_ok=True)
+            tmp = part_dir / f"{n}.tmp"
+            tmp.write_bytes(body)
+            tmp.replace(part_dir / f"{n}.bin")
+            have = sorted(int(p.stem) for p in part_dir.glob("*.bin"))
+            if len(have) < total:
+                return PartResult(len(have), total, False)
+            self._join(note_id, total)
+            return PartResult(total, total, True, joined=True)
+
+    def _join(self, note_id: str, total: int) -> None:
+        part_dir = self.parts_dir / note_id
+        out = self.audio_dir / f"{note_id}.ogg"
+        tmp = out.with_suffix(".tmp")
+        with tmp.open("wb") as f:
+            for i in range(total):
+                f.write((part_dir / f"{i}.bin").read_bytes())
+        tmp.replace(out)
+        for p in part_dir.iterdir():
+            p.unlink()
+        part_dir.rmdir()
+        self._db.execute(
+            "UPDATE notes SET status = ?, size_bytes = ? WHERE id = ?",
+            (STORED, out.stat().st_size, note_id),
+        )
+        self._db.commit()
+
+    # ---- reading ----
+
+    def _get(self, note_id: str) -> Note | None:
+        row = self._db.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+        return Note(**dict(row)) if row else None
+
+    def get(self, note_id: str) -> Note | None:
+        with self._lock:
+            return self._get(note_id)
+
+    def list(self, since: int = 0) -> list[Note]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM notes WHERE status != ? AND recorded_at >= ?"
+                " ORDER BY recorded_at DESC",
+                (RECEIVING, since),
+            ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def pending_transcription(self) -> list[str]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM notes WHERE status = ? ORDER BY recorded_at", (STORED,)
+            ).fetchall()
+        return [r["id"] for r in rows]
+
+    def audio_path(self, note_id: str) -> Path:
+        return self.audio_dir / f"{note_id}.ogg"
+
+    # ---- changes ----
+
+    def set_transcript(self, note_id: str, text: str, status: str = DONE, error: str = "") -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE notes SET transcript = ?, status = ?, error = ? WHERE id = ?",
+                (text, status, error, note_id),
+            )
+            self._db.commit()
+
+    def mark_failed(self, note_id: str, error: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE notes SET status = ?, error = ? WHERE id = ?", (FAILED, error, note_id)
+            )
+            self._db.commit()
+
+    def retry(self, note_id: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE notes SET status = ?, error = '' WHERE id = ? AND status IN (?, ?)",
+                (STORED, note_id, FAILED, DONE),
+            )
+            self._db.commit()
+
+    def delete(self, note_id: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            self._db.commit()
+            self.audio_path(note_id).unlink(missing_ok=True)

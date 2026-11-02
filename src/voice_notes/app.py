@@ -1,0 +1,123 @@
+"""HTTP routes: the watch's upload API (bearer token) and the web page (behind the proxy).
+
+The page is served through an authenticating reverse proxy that adds a secret header and maps it
+under a path prefix. Its links are root-absolute; the proxy moves them onto the prefix.
+"""
+
+import hmac
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+
+from . import pages
+from .config import Config
+from .store import NOTE_ID, Store, StoreError
+from .transcribe import Worker
+
+
+def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = None) -> FastAPI:
+    store = store or Store(cfg.data_dir)
+    worker = worker or Worker(cfg, store)
+    tz = ZoneInfo(cfg.timezone)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        worker.start()
+        yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.cfg = cfg
+
+    def require_token(request: Request) -> None:
+        got = request.headers.get("authorization", "")
+        if not hmac.compare_digest(got.encode(), f"Bearer {cfg.upload_token}".encode()):
+            raise HTTPException(401, "bad token")
+
+    def require_proxy(request: Request) -> None:
+        got = request.headers.get(cfg.proxy_header, "")
+        if not hmac.compare_digest(got.encode(), cfg.proxy_secret.encode()):
+            raise HTTPException(403, "forbidden")
+
+    def note_or_404(note_id: str):
+        note = store.get(note_id) if NOTE_ID.match(note_id) else None
+        if note is None:
+            raise HTTPException(404, "no such note")
+        return note
+
+    @app.get("/health")
+    def health() -> dict:
+        return {"ok": True}
+
+    # ---- watch API ----
+
+    @app.post("/api/notes/{note_id}/parts/{n}", dependencies=[Depends(require_token)])
+    async def put_part(
+        note_id: str, n: int, request: Request, total: int, recorded: int = 0, duration: int = 0
+    ) -> JSONResponse:
+        body = await request.body()
+        try:
+            res = store.put_part(note_id, n, total, recorded, duration, body)
+        except StoreError as e:
+            raise HTTPException(400, str(e)) from e
+        if res.joined:
+            worker.enqueue(note_id)
+        logging.info("note %s part %d/%d (%d B)", note_id, n + 1, total, len(body))
+        return JSONResponse(
+            {"id": note_id, "received": res.received, "total": res.total, "complete": res.complete}
+        )
+
+    @app.get("/api/notes", dependencies=[Depends(require_token)])
+    def list_notes(since: int = 0) -> list[dict]:
+        return [
+            {
+                "id": n.id,
+                "recorded_at": n.recorded_at,
+                "duration_s": n.duration_s,
+                "status": n.status,
+                "transcript": n.transcript,
+            }
+            for n in store.list(since)
+        ]
+
+    # ---- web page ----
+
+    def when(ts: int) -> str:
+        return datetime.fromtimestamp(ts, tz).strftime("%a %d.%m.%Y %H:%M")
+
+    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
+    def index() -> str:
+        return pages.index(store.list(), when)
+
+    @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
+    def settings() -> str:
+        return pages.settings(cfg.public_upload_url, cfg.upload_token)
+
+    @app.get("/notes/{note_id}/audio", dependencies=[Depends(require_proxy)])
+    def audio(note_id: str) -> FileResponse:
+        note_or_404(note_id)
+        return FileResponse(store.audio_path(note_id), media_type="audio/ogg")
+
+    @app.post("/notes/{note_id}/transcript", dependencies=[Depends(require_proxy)])
+    def edit(note_id: str, transcript: str = Form("")) -> RedirectResponse:
+        note = note_or_404(note_id)
+        store.set_transcript(note_id, transcript.strip(), note.status, note.error)
+        return RedirectResponse(f"/#{note_id}", status_code=303)
+
+    @app.post("/notes/{note_id}/retry", dependencies=[Depends(require_proxy)])
+    def retry(note_id: str) -> RedirectResponse:
+        note_or_404(note_id)
+        store.retry(note_id)
+        worker.enqueue(note_id)
+        return RedirectResponse(f"/#{note_id}", status_code=303)
+
+    @app.post("/notes/{note_id}/delete", dependencies=[Depends(require_proxy)])
+    def delete(note_id: str) -> RedirectResponse:
+        note_or_404(note_id)
+        store.delete(note_id)
+        return RedirectResponse("/", status_code=303)
+
+    return app
