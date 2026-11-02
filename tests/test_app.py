@@ -20,6 +20,8 @@ def env(tmp_path):
         proxy_secret="s3cret",
         proxy_header="X-Notes-Proxy-Secret",
         public_upload_url="https://example.test/notes/api/notes",
+        public_static_url="https://example.test/notes/static",
+        page_url="/coaching/apps/notes/",
         stt_url="https://stt.test/v1",
         stt_key="k",
         stt_model="m",
@@ -137,4 +139,23 @@ def test_list_api(env):
     assert (
         client.get("/api/notes", params={"since": int(time.time()) + 10**9}, headers=TOKEN).json()
         == []
+    )
+
+
+def test_install_files_are_public(env):
+    client, _, _ = env
+    m = client.get("/static/manifest.webmanifest")
+    assert m.status_code == 200 and m.headers["content-type"].startswith(
+        "application/manifest+json"
+    )
+    data = m.json()
+    assert data["start_url"] == data["scope"] == "/coaching/apps/notes/"
+    assert data["icons"][0]["src"] == "https://example.test/notes/static/icon-192.png"
+    icon = client.get("/static/icon-512.png")
+    assert icon.status_code == 200 and icon.content[:4] == b"\x89PNG"
+    assert client.get("/static/notes.db").status_code == 404
+    page = client.get("/", headers=PROXY).text
+    assert (
+        '<link rel="manifest" href="https://example.test/notes/static/manifest.webmanifest">'
+        in page
     )

@@ -8,6 +8,7 @@ import hmac
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -52,6 +53,45 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     def health() -> dict:
         return {"ok": True}
 
+    # ---- install as an app (public: Chrome fetches these without the login cookie) ----
+
+    static = Path(__file__).parent / "static"
+
+    @app.get("/static/manifest.webmanifest")
+    def manifest() -> JSONResponse:
+        icons = [
+            {
+                "src": f"{cfg.public_static_url}/icon-{n}.png",
+                "sizes": f"{n}x{n}",
+                "type": "image/png",
+                "purpose": "any maskable",
+            }
+            for n in (192, 512)
+        ]
+        return JSONResponse(
+            {
+                "name": "Voice notes",
+                "short_name": "Voice notes",
+                "start_url": cfg.page_url,
+                "scope": cfg.page_url,
+                "display": "standalone",
+                "background_color": "#121212",
+                "theme_color": "#121212",
+                "icons": icons,
+            },
+            media_type="application/manifest+json",
+        )
+
+    @app.get("/static/{name}")
+    def static_file(name: str) -> FileResponse:
+        if name not in ("icon-192.png", "icon-512.png"):
+            raise HTTPException(404, "not found")
+        return FileResponse(
+            static / name,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
     # ---- watch API ----
 
     @app.post("/api/notes/{note_id}/parts/{n}", dependencies=[Depends(require_token)])
@@ -90,11 +130,11 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def index() -> str:
-        return pages.index(store.list(), when)
+        return pages.index(store.list(), when, cfg.public_static_url)
 
     @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def settings() -> str:
-        return pages.settings(cfg.public_upload_url, cfg.upload_token)
+        return pages.settings(cfg.public_upload_url, cfg.upload_token, cfg.public_static_url)
 
     @app.get("/notes/{note_id}/audio", dependencies=[Depends(require_proxy)])
     def audio(note_id: str) -> FileResponse:

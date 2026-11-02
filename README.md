@@ -23,6 +23,14 @@ authenticating reverse proxy adds it and maps the page under its own path prefix
 links are root-absolute and the proxy rewrites them. `/settings` shows the upload URL and token
 for the watch app's settings.
 
+## Install on the phone
+
+`/static/manifest.webmanifest` and the icons beside it need no proxy header, because Chrome
+fetches them without the page's login cookie; route `/static/` to the service publicly. With
+`NOTES_PUBLIC_STATIC_URL` set, the page links them, and Chrome's menu offers "Install app",
+which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is the icon source
+(`rsvg-convert -w 512 -h 512 icon.svg -o icon-512.png`, and 192 likewise).
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -31,6 +39,8 @@ for the watch app's settings.
 | `NOTES_UPLOAD_TOKEN` | required | Bearer token of the API |
 | `NOTES_PROXY_SECRET` | required | Value of the proxy header |
 | `NOTES_PUBLIC_UPLOAD_URL` | empty | Shown on the settings page |
+| `NOTES_PUBLIC_STATIC_URL` | empty | Public URL of `/static`; set it to make the page installable |
+| `NOTES_PAGE_URL` | `/` | The page's URL path behind the proxy: the installed app's start URL and scope |
 | `NOTES_STT_URL` | `https://api.scaleway.ai/v1` | OpenAI-compatible base URL |
 | `NOTES_STT_KEY` | empty | API key; without one every note shows "transcription failed" |
 | `NOTES_STT_MODEL` | `whisper-large-v3` | Model name at that endpoint |

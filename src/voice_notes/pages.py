@@ -49,11 +49,20 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 """
 
 
-def _page(title: str, body: str) -> str:
+def _page(title: str, body: str, static_url: str = "") -> str:
+    # Absolute URLs on purpose: the proxy rewrites root-absolute ones onto its login prefix.
+    install = (
+        f'<link rel="manifest" href="{escape(static_url)}/manifest.webmanifest">'
+        f'<link rel="icon" href="{escape(static_url)}/icon-192.png">'
+        f'<link rel="apple-touch-icon" href="{escape(static_url)}/icon-192.png">'
+        if static_url
+        else ""
+    )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{STYLE}</style></head>"
+        '<meta name="theme-color" content="#121212">'
+        f"{install}<title>{escape(title)}</title><style>{STYLE}</style></head>"
         f"<body><main>{body}</main><script>{SHARE_JS}</script></body></html>"
     )
 
@@ -94,13 +103,13 @@ def _note(n: Note, when: Callable[[int], str]) -> str:
 </section>"""
 
 
-def index(notes: list[Note], when: Callable[[int], str]) -> str:
+def index(notes: list[Note], when: Callable[[int], str], static_url: str = "") -> str:
     items = "".join(_note(n, when) for n in notes) or "<p>No notes yet.</p>"
     head = '<header><h1>Voice notes</h1><a href="/settings">Watch setup</a></header>'
-    return _page("Voice notes", head + items)
+    return _page("Voice notes", head + items, static_url)
 
 
-def settings(upload_url: str, token: str) -> str:
+def settings(upload_url: str, token: str, static_url: str = "") -> str:
     body = f"""
 <header><h1>Watch setup</h1><a href="/">Notes</a></header>
 <p>In the Connect IQ app on the phone, open Voice Notes → Settings and enter:</p>
@@ -108,4 +117,4 @@ def settings(upload_url: str, token: str) -> str:
 <p>Upload token<br><code>{escape(token)}</code></p>
 <p>The token uploads notes and reads them through <code>/api/notes</code>,
 so keep it private.</p>"""
-    return _page("Watch setup", body)
+    return _page("Watch setup", body, static_url)
