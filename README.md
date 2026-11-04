@@ -25,6 +25,14 @@ for the watch app's settings. The page also records: its Record button uses the 
 MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
 part logic as the API, behind the proxy instead of the token.
 
+## Mail to work
+
+With `NOTES_SMTP_HOST` and `NOTES_WORK_MAIL_TO` set, a note whose transcript starts with a work
+keyword ("Arbeit: …", "Für die Arbeit, …", "Das ist für die Arbeit. …"; the keywords are
+`NOTES_WORK_KEYWORDS`) is mailed there once, right after transcription: the transcript in the
+body, the audio attached. "Transcribe again" does not mail it a second time. Every transcribed note
+also gets a "Mail to work" button, and the page shows when a note was mailed or why the mail failed.
+
 ## Install on the phone
 
 `/static/manifest.webmanifest` and the icons beside it need no proxy header, because Chrome
@@ -48,6 +56,12 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_STT_MODEL` | `whisper-large-v3` | Model name at that endpoint |
 | `NOTES_STT_LANGUAGE` | `de` | Empty lets the model detect it |
 | `NOTES_TIMEZONE` | `Europe/Berlin` | For the dates on the page |
+| `NOTES_SMTP_HOST` | empty | SMTP server (STARTTLS); empty turns work mail off |
+| `NOTES_SMTP_PORT` | `587` | |
+| `NOTES_SMTP_USER` | empty | Login and sender address |
+| `NOTES_SMTP_PASSWORD` | empty | |
+| `NOTES_WORK_MAIL_TO` | empty | Recipient of work notes; empty turns work mail off |
+| `NOTES_WORK_KEYWORDS` | `arbeit,work` | Words that mark a note as work when it starts with one |
 
 ## Develop
 

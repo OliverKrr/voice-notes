@@ -141,7 +141,7 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def index() -> str:
-        return pages.index(store.list(), when, cfg.public_static_url)
+        return pages.index(store.list(), when, cfg.public_static_url, cfg.can_mail)
 
     @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def settings() -> str:
@@ -176,6 +176,14 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         note_or_404(note_id)
         store.retry(note_id)
         worker.enqueue(note_id)
+        return RedirectResponse(f"/#{note_id}", status_code=303)
+
+    @app.post("/notes/{note_id}/mail", dependencies=[Depends(require_proxy)])
+    def mail_to_work(note_id: str) -> RedirectResponse:
+        note_or_404(note_id)
+        if not cfg.can_mail:
+            raise HTTPException(404, "work mail is not configured")
+        worker.mail(note_id)
         return RedirectResponse(f"/#{note_id}", status_code=303)
 
     @app.post("/notes/{note_id}/delete", dependencies=[Depends(require_proxy)])

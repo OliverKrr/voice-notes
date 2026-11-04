@@ -6,6 +6,8 @@ missing part lands, the parts are joined into `audio/<id>.ogg` and the note wait
 transcription.
 """
 
+from __future__ import annotations
+
 import re
 import sqlite3
 import threading
@@ -30,9 +32,18 @@ CREATE TABLE IF NOT EXISTS notes (
     size_bytes INTEGER NOT NULL DEFAULT 0,
     transcript TEXT NOT NULL DEFAULT '',
     error TEXT NOT NULL DEFAULT '',
-    fmt TEXT NOT NULL DEFAULT 'ogg'
+    fmt TEXT NOT NULL DEFAULT 'ogg',
+    mailed_at INTEGER NOT NULL DEFAULT 0,
+    mail_error TEXT NOT NULL DEFAULT ''
 );
 """
+
+# Columns added after the first release, for databases that predate them.
+ADDED_COLUMNS = {
+    "fmt": "TEXT NOT NULL DEFAULT 'ogg'",  # web recording
+    "mailed_at": "INTEGER NOT NULL DEFAULT 0",  # work mail
+    "mail_error": "TEXT NOT NULL DEFAULT ''",
+}
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
 RECEIVING, STORED, DONE, FAILED = "receiving", "stored", "done", "failed"
@@ -54,6 +65,9 @@ class Note:
     transcript: str
     error: str
     fmt: str = "ogg"
+    # When the note was last mailed to work (0: never), and why the last try failed.
+    mailed_at: int = 0
+    mail_error: str = ""
 
 
 @dataclass
@@ -77,9 +91,10 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(notes)")}
-        if "fmt" not in cols:  # databases from before web recording
-            self._db.execute("ALTER TABLE notes ADD COLUMN fmt TEXT NOT NULL DEFAULT 'ogg'")
-            self._db.commit()
+        for name, decl in ADDED_COLUMNS.items():
+            if name not in cols:
+                self._db.execute(f"ALTER TABLE notes ADD COLUMN {name} {decl}")
+        self._db.commit()
 
     # ---- upload ----
 
@@ -188,6 +203,17 @@ class Store:
             self._db.execute(
                 "UPDATE notes SET status = ?, error = ? WHERE id = ?", (FAILED, error, note_id)
             )
+            self._db.commit()
+
+    def set_mailed(self, note_id: str, at: int, error: str = "") -> None:
+        """Record a mail attempt: `at` on success, the error (and the old time) on failure."""
+        with self._lock:
+            if error:
+                self._db.execute("UPDATE notes SET mail_error = ? WHERE id = ?", (error, note_id))
+            else:
+                self._db.execute(
+                    "UPDATE notes SET mailed_at = ?, mail_error = '' WHERE id = ?", (at, note_id)
+                )
             self._db.commit()
 
     def retry(self, note_id: str) -> None:

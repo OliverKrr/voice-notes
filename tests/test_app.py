@@ -205,3 +205,132 @@ def test_old_database_gains_fmt_column(tmp_path):
     db.close()
     store = Store(tmp_path)
     assert store.get("old").fmt == "ogg" and store.audio_path("old").name == "old.ogg"
+    assert store.get("old").mailed_at == 0 and store.get("old").mail_error == ""
+
+
+# ---- work mail ----
+
+WORK = ("arbeit", "work")
+
+
+@pytest.mark.parametrize(
+    "text, rest",
+    [
+        ("Arbeit: Angebot für Kunde X schreiben", "Angebot für Kunde X schreiben"),
+        ("Für die Arbeit. Meeting verschieben", "Meeting verschieben"),
+        ("Das ist für die Arbeit, bitte Ticket anlegen", "bitte Ticket anlegen"),
+        ("arbeit Termin", "Termin"),
+        ("Work: call back", "call back"),
+        ("Ich gehe heute nicht zur Arbeit", None),
+        ("Arbeitsschuhe kaufen", None),
+        ("Beine schwer bei km 8", None),
+    ],
+)
+def test_work_keyword_at_the_start(text, rest):
+    from voice_notes.mail import work_body
+
+    assert work_body(text, WORK) == rest
+
+
+def make_config(tmp_path, **mail) -> Config:
+    return Config(
+        data_dir=tmp_path,
+        upload_token="t0ken",
+        proxy_secret="s3cret",
+        proxy_header="X-Notes-Proxy-Secret",
+        public_upload_url="",
+        public_static_url="",
+        page_url="/",
+        stt_url="https://stt.test/v1",
+        stt_key="k",
+        stt_model="m",
+        stt_language="de",
+        timezone="Europe/Berlin",
+        **mail,
+    )
+
+
+@pytest.fixture
+def mail_env(tmp_path):
+    cfg = make_config(
+        tmp_path, smtp_host="smtp.test", smtp_user="me@example.test", work_mail_to="w@example.test"
+    )
+    store = Store(tmp_path)
+    # The fake transcriber answers by audio content, so each test picks its transcript.
+    texts = {b"WORK": "Arbeit: Angebot schreiben", b"PRIV": "Beine schwer"}
+    sent = []
+
+    def send(_cfg, note, audio):
+        if note.id == "bad":
+            raise RuntimeError("535 auth failed")
+        sent.append((note.id, note.transcript, audio.read_bytes()))
+
+    worker = Worker(cfg, store, fn=lambda _c, audio, _f="ogg": texts[audio], send=send)
+    worker.start = lambda: None
+    worker.enqueue = worker.process
+    return TestClient(create_app(cfg, store, worker)), store, sent
+
+
+def test_work_note_is_mailed_once(mail_env):
+    client, store, sent = mail_env
+    put(client, "w1", 0, 1, b"WORK")
+    assert sent == [("w1", "Arbeit: Angebot schreiben", b"WORK")]
+    assert store.get("w1").mailed_at > 0
+    client.post("/notes/w1/retry", headers=PROXY)  # transcribing again does not mail again
+    assert len(sent) == 1
+    page = client.get("/", headers=PROXY).text
+    assert "Mailed to work" in page and "Mail to work again" in page
+
+
+def test_other_notes_mail_only_from_the_button(mail_env):
+    client, store, sent = mail_env
+    put(client, "p1", 0, 1, b"PRIV")
+    assert sent == [] and 'action="/notes/p1/mail"' in client.get("/", headers=PROXY).text
+    r = client.post("/notes/p1/mail", headers=PROXY, follow_redirects=False)
+    assert r.status_code == 303 and sent[0][0] == "p1" and store.get("p1").mailed_at > 0
+
+
+def test_mail_failure_is_shown(mail_env):
+    client, store, sent = mail_env
+    put(client, "bad", 0, 1, b"PRIV")
+    client.post("/notes/bad/mail", headers=PROXY)
+    note = store.get("bad")
+    assert note.mailed_at == 0 and "535" in note.mail_error
+    assert "Mail to work failed: 535" in client.get("/", headers=PROXY).text
+
+
+def test_no_mail_button_without_config(env):
+    client, _, _ = env
+    put(client, "n10", 0, 1, b"OggS")
+    assert "/mail" not in client.get("/", headers=PROXY).text
+    assert client.post("/notes/n10/mail", headers=PROXY).status_code == 404
+
+
+def test_mail_message(tmp_path):
+    from email import message_from_bytes, policy
+    from unittest import mock
+
+    from voice_notes import mail
+    from voice_notes.store import Note
+
+    cfg = make_config(
+        tmp_path,
+        smtp_host="smtp.test",
+        smtp_user="me@example.test",
+        smtp_password="pw",
+        work_mail_to="work@example.test",
+    )
+    note = Note("w1", 1_760_000_000, 75, 1, 0, "done", 4, "Arbeit: Angebot schreiben", "")
+    audio = tmp_path / "w1.ogg"
+    audio.write_bytes(b"OggS")
+    with mock.patch("smtplib.SMTP") as smtp:
+        mail.send(cfg, note, audio)
+    s = smtp.return_value.__enter__.return_value
+    s.starttls.assert_called_once()
+    s.login.assert_called_once_with("me@example.test", "pw")
+    raw = s.send_message.call_args[0][0].as_bytes()
+    msg = message_from_bytes(raw, policy=policy.default)
+    assert msg["To"] == "work@example.test" and msg["Subject"] == "Sprachnotiz: Angebot schreiben"
+    body, att = list(msg.iter_parts())
+    assert "Arbeit: Angebot schreiben" in body.get_content() and "1:15 min" in body.get_content()
+    assert att.get_content_type() == "audio/ogg" and att.get_payload(decode=True) == b"OggS"

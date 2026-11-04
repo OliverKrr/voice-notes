@@ -7,9 +7,11 @@ restart picks up whatever was left.
 import logging
 import queue
 import threading
+import time
 
 import httpx
 
+from . import mail
 from .config import Config
 from .store import FORMATS, Store
 
@@ -32,10 +34,11 @@ def transcribe(cfg: Config, audio: bytes, fmt: str = "ogg") -> str:
 
 
 class Worker:
-    def __init__(self, cfg: Config, store: Store, fn=transcribe):
+    def __init__(self, cfg: Config, store: Store, fn=transcribe, send=mail.send):
         self._cfg = cfg
         self._store = store
         self._fn = fn
+        self._send = send
         self._queue: queue.Queue[str] = queue.Queue()
 
     def start(self) -> None:
@@ -64,6 +67,28 @@ class Worker:
             self._store.mark_failed(note_id, _short(e))
             return
         self._store.set_transcript(note_id, text)
+        # Mailed once on its own; a later "transcribe again" does not mail it a second time.
+        if (
+            self._cfg.can_mail
+            and not note.mailed_at
+            and mail.work_body(text, self._cfg.work_keywords) is not None
+        ):
+            self.mail(note_id)
+
+    def mail(self, note_id: str) -> bool:
+        """Mail the note to work now; the outcome is recorded on the note."""
+        note = self._store.get(note_id)
+        if note is None or not self._cfg.can_mail:
+            return False
+        try:
+            self._send(self._cfg, note, self._store.audio_path(note_id))
+        except Exception as e:  # the page shows the error and offers the button again
+            log.warning("mailing %s failed: %s", note_id, e)
+            self._store.set_mailed(note_id, 0, _short(e))
+            return False
+        log.info("mailed %s to work", note_id)
+        self._store.set_mailed(note_id, int(time.time()))
+        return True
 
 
 def _short(e: Exception) -> str:

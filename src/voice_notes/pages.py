@@ -156,7 +156,7 @@ def _duration(s: int) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def _note(n: Note, when: Callable[[int], str]) -> str:
+def _note(n: Note, when: Callable[[int], str], can_mail: bool = False) -> str:
     nid = escape(n.id)
     if n.status == DONE:
         status = ""
@@ -169,27 +169,40 @@ def _note(n: Note, when: Callable[[int], str]) -> str:
         if n.status in (DONE, FAILED)
         else ""
     )
+    mailed = ""
+    if n.mail_error:
+        mailed = f'<p class="error">Mail to work failed: {escape(n.mail_error)}</p>'
+    elif n.mailed_at:
+        mailed = f'<p class="status">Mailed to work {escape(when(n.mailed_at))}</p>'
+    mail = (
+        f'<form method="post" action="/notes/{nid}/mail"><button>'
+        f"{'Mail to work again' if n.mailed_at else 'Mail to work'}</button></form>"
+        if can_mail and n.status in (DONE, FAILED) and n.transcript
+        else ""
+    )
     return f"""
 <section class="note" id="{nid}">
   <div class="meta"><span>{escape(when(n.recorded_at))}</span>
     <span>{_duration(n.duration_s)} · {n.size_bytes // 1024} KB</span></div>
   <audio controls preload="none" src="/notes/{nid}/audio"></audio>
-  {status}
+  {status}{mailed}
   <form method="post" action="/notes/{nid}/transcript">
     <textarea name="transcript" aria-label="Transcript">{escape(n.transcript)}</textarea>
     <div class="row"><button>Save</button>
       <button type="button" data-share="text">Share text</button>
       <button type="button" data-share="audio">Share with audio</button></div>
   </form>
-  <div class="row">{retry}
+  <div class="row">{retry}{mail}
     <form method="post" action="/notes/{nid}/delete"
       onsubmit="return confirm('Delete this note and its audio?')">
       <button class="danger">Delete</button></form></div>
 </section>"""
 
 
-def index(notes: list[Note], when: Callable[[int], str], static_url: str = "") -> str:
-    items = "".join(_note(n, when) for n in notes) or "<p>No notes yet.</p>"
+def index(
+    notes: list[Note], when: Callable[[int], str], static_url: str = "", can_mail: bool = False
+) -> str:
+    items = "".join(_note(n, when, can_mail) for n in notes) or "<p>No notes yet.</p>"
     head = '<header><h1>Voice notes</h1><a href="/settings">Watch setup</a></header>'
     recorder = (
         '<form class="note recorder" id="rec" method="post" action="/notes/new/parts">'

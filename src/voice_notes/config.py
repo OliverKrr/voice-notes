@@ -26,6 +26,18 @@ class Config:
     # Empty lets the model detect the language.
     stt_language: str
     timezone: str
+    # Mail through an SMTP server with STARTTLS. Empty host or recipient: no work mail.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    # Where notes that start with a work keyword go, and the keywords (comma separated).
+    work_mail_to: str = ""
+    work_keywords: tuple[str, ...] = ("arbeit", "work")
+
+    @property
+    def can_mail(self) -> bool:
+        return bool(self.smtp_host and self.work_mail_to)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -43,4 +55,14 @@ class Config:
             stt_model=env.get("NOTES_STT_MODEL", "whisper-large-v3"),
             stt_language=env.get("NOTES_STT_LANGUAGE", "de"),
             timezone=env.get("NOTES_TIMEZONE", "Europe/Berlin"),
+            smtp_host=env.get("NOTES_SMTP_HOST", ""),
+            smtp_port=int(env.get("NOTES_SMTP_PORT", "587")),
+            smtp_user=env.get("NOTES_SMTP_USER", ""),
+            smtp_password=env.get("NOTES_SMTP_PASSWORD", ""),
+            work_mail_to=env.get("NOTES_WORK_MAIL_TO", ""),
+            work_keywords=tuple(
+                k.strip().lower()
+                for k in env.get("NOTES_WORK_KEYWORDS", "arbeit,work").split(",")
+                if k.strip()
+            ),
         )
