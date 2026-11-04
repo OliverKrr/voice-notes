@@ -34,7 +34,10 @@ CREATE TABLE IF NOT EXISTS notes (
     error TEXT NOT NULL DEFAULT '',
     fmt TEXT NOT NULL DEFAULT 'ogg',
     mailed_at INTEGER NOT NULL DEFAULT 0,
-    mail_error TEXT NOT NULL DEFAULT ''
+    mail_error TEXT NOT NULL DEFAULT '',
+    filed_to TEXT NOT NULL DEFAULT '',
+    filed_at INTEGER NOT NULL DEFAULT 0,
+    file_error TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -43,6 +46,9 @@ ADDED_COLUMNS = {
     "fmt": "TEXT NOT NULL DEFAULT 'ogg'",  # web recording
     "mailed_at": "INTEGER NOT NULL DEFAULT 0",  # work mail
     "mail_error": "TEXT NOT NULL DEFAULT ''",
+    "filed_to": "TEXT NOT NULL DEFAULT ''",  # space inboxes
+    "filed_at": "INTEGER NOT NULL DEFAULT 0",
+    "file_error": "TEXT NOT NULL DEFAULT ''",
 }
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
@@ -68,6 +74,10 @@ class Note:
     # When the note was last mailed to work (0: never), and why the last try failed.
     mailed_at: int = 0
     mail_error: str = ""
+    # The space inbox the note was last filed to, when, and why the last try failed.
+    filed_to: str = ""
+    filed_at: int = 0
+    file_error: str = ""
 
 
 @dataclass
@@ -213,6 +223,18 @@ class Store:
             else:
                 self._db.execute(
                     "UPDATE notes SET mailed_at = ?, mail_error = '' WHERE id = ?", (at, note_id)
+                )
+            self._db.commit()
+
+    def set_filed(self, note_id: str, space: str, at: int, error: str = "") -> None:
+        """Record filing into a space's inbox: space and time on success, else the error."""
+        with self._lock:
+            if error:
+                self._db.execute("UPDATE notes SET file_error = ? WHERE id = ?", (error, note_id))
+            else:
+                self._db.execute(
+                    "UPDATE notes SET filed_to = ?, filed_at = ?, file_error = '' WHERE id = ?",
+                    (space, at, note_id),
                 )
             self._db.commit()
 

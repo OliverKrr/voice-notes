@@ -141,7 +141,8 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def index() -> str:
-        return pages.index(store.list(), when, cfg.public_static_url, cfg.can_mail)
+        targets = [(r.target, _label(r.target)) for r in worker.routes()]
+        return pages.index(store.list(), when, cfg.public_static_url, targets)
 
     @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def settings() -> str:
@@ -178,12 +179,12 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         worker.enqueue(note_id)
         return RedirectResponse(f"/#{note_id}", status_code=303)
 
-    @app.post("/notes/{note_id}/mail", dependencies=[Depends(require_proxy)])
-    def mail_to_work(note_id: str) -> RedirectResponse:
+    @app.post("/notes/{note_id}/send", dependencies=[Depends(require_proxy)])
+    def send(note_id: str, target: str = Form("")) -> RedirectResponse:
         note_or_404(note_id)
-        if not cfg.can_mail:
-            raise HTTPException(404, "work mail is not configured")
-        worker.mail(note_id)
+        if target not in {r.target for r in worker.routes()}:
+            raise HTTPException(404, "no such target")
+        worker.send(note_id, target)
         return RedirectResponse(f"/#{note_id}", status_code=303)
 
     @app.post("/notes/{note_id}/delete", dependencies=[Depends(require_proxy)])
@@ -193,3 +194,7 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         return RedirectResponse("/", status_code=303)
 
     return app
+
+
+def _label(target: str) -> str:
+    return "Work mail" if target == "work" else f"Inbox: {target.removeprefix('inbox:')}"

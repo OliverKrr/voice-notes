@@ -11,7 +11,7 @@ import time
 
 import httpx
 
-from . import mail
+from . import inbox, mail, route
 from .config import Config
 from .store import FORMATS, Store
 
@@ -67,13 +67,41 @@ class Worker:
             self._store.mark_failed(note_id, _short(e))
             return
         self._store.set_transcript(note_id, text)
-        # Mailed once on its own; a later "transcribe again" does not mail it a second time.
-        if (
-            self._cfg.can_mail
-            and not note.mailed_at
-            and mail.work_body(text, self._cfg.work_keywords) is not None
-        ):
-            self.mail(note_id)
+        # Sent on its own once; a later "transcribe again" does not send it a second time.
+        if note.mailed_at or note.filed_at:
+            return
+        hit = route.match(text, self.routes())
+        if hit:
+            self.send(note_id, hit[0].target)
+
+    def routes(self) -> tuple[route.Route, ...]:
+        """Where notes can go, in the order their keywords are tried: work first."""
+        out = [route.Route(route.WORK, self._cfg.work_keywords)] if self._cfg.can_mail else []
+        out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
+        return tuple(out)
+
+    def send(self, note_id: str, target: str) -> bool:
+        if target == route.WORK:
+            return self.mail(note_id)
+        space = target.removeprefix("inbox:")
+        if target.startswith("inbox:") and space in inbox.available(self._cfg):
+            return self.file(note_id, space)
+        return False
+
+    def file(self, note_id: str, space: str) -> bool:
+        """File the note into a space's inbox now; the outcome is recorded on the note."""
+        note = self._store.get(note_id)
+        if note is None:
+            return False
+        try:
+            inbox.file(self._cfg, note, space)
+        except Exception as e:
+            log.warning("filing %s to %s failed: %s", note_id, space, e)
+            self._store.set_filed(note_id, space, 0, _short(e))
+            return False
+        log.info("filed %s to the %s inbox", note_id, space)
+        self._store.set_filed(note_id, space, int(time.time()))
+        return True
 
     def mail(self, note_id: str) -> bool:
         """Mail the note to work now; the outcome is recorded on the note."""

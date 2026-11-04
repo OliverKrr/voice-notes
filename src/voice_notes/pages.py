@@ -23,6 +23,8 @@ audio { width:100%; margin:8px 0; }
 textarea { width:100%; min-height:5em; font:inherit; padding:8px; border-radius:8px;
   border:1px solid var(--muted); background:var(--bg); color:var(--fg); }
 .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+select { font:inherit; padding:6px; border-radius:8px; border:1px solid var(--muted);
+  background:var(--bg); color:var(--fg); }
 button { font:inherit; padding:6px 14px; border-radius:8px; border:1px solid var(--muted);
   background:var(--bg); color:var(--fg); cursor:pointer; }
 button.danger { color:var(--danger); border-color:var(--danger); }
@@ -156,7 +158,7 @@ def _duration(s: int) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def _note(n: Note, when: Callable[[int], str], can_mail: bool = False) -> str:
+def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -> str:
     nid = escape(n.id)
     if n.status == DONE:
         status = ""
@@ -169,15 +171,24 @@ def _note(n: Note, when: Callable[[int], str], can_mail: bool = False) -> str:
         if n.status in (DONE, FAILED)
         else ""
     )
-    mailed = ""
+    sent = ""
+    if n.mailed_at:
+        sent += f'<p class="status">Mailed to work {escape(when(n.mailed_at))}</p>'
     if n.mail_error:
-        mailed = f'<p class="error">Mail to work failed: {escape(n.mail_error)}</p>'
-    elif n.mailed_at:
-        mailed = f'<p class="status">Mailed to work {escape(when(n.mailed_at))}</p>'
-    mail = (
-        f'<form method="post" action="/notes/{nid}/mail"><button>'
-        f"{'Mail to work again' if n.mailed_at else 'Mail to work'}</button></form>"
-        if can_mail and n.status in (DONE, FAILED) and n.transcript
+        sent += f'<p class="error">Mail to work failed: {escape(n.mail_error)}</p>'
+    if n.filed_at:
+        sent += (
+            f'<p class="status">Filed to the {escape(n.filed_to)} inbox '
+            f"{escape(when(n.filed_at))}</p>"
+        )
+    if n.file_error:
+        sent += f'<p class="error">Filing to an inbox failed: {escape(n.file_error)}</p>'
+    options = "".join(f'<option value="{escape(t)}">{escape(lbl)}</option>' for t, lbl in targets)
+    send = (
+        f'<form method="post" action="/notes/{nid}/send">'
+        f'<select name="target" aria-label="Send to">{options}</select> '
+        "<button>Send</button></form>"
+        if targets and n.status in (DONE, FAILED) and n.transcript
         else ""
     )
     return f"""
@@ -185,14 +196,14 @@ def _note(n: Note, when: Callable[[int], str], can_mail: bool = False) -> str:
   <div class="meta"><span>{escape(when(n.recorded_at))}</span>
     <span>{_duration(n.duration_s)} · {n.size_bytes // 1024} KB</span></div>
   <audio controls preload="none" src="/notes/{nid}/audio"></audio>
-  {status}{mailed}
+  {status}{sent}
   <form method="post" action="/notes/{nid}/transcript">
     <textarea name="transcript" aria-label="Transcript">{escape(n.transcript)}</textarea>
     <div class="row"><button>Save</button>
       <button type="button" data-share="text">Share text</button>
       <button type="button" data-share="audio">Share with audio</button></div>
   </form>
-  <div class="row">{retry}{mail}
+  <div class="row">{retry}{send}
     <form method="post" action="/notes/{nid}/delete"
       onsubmit="return confirm('Delete this note and its audio?')">
       <button class="danger">Delete</button></form></div>
@@ -200,9 +211,12 @@ def _note(n: Note, when: Callable[[int], str], can_mail: bool = False) -> str:
 
 
 def index(
-    notes: list[Note], when: Callable[[int], str], static_url: str = "", can_mail: bool = False
+    notes: list[Note],
+    when: Callable[[int], str],
+    static_url: str = "",
+    targets: list[tuple[str, str]] | None = None,
 ) -> str:
-    items = "".join(_note(n, when, can_mail) for n in notes) or "<p>No notes yet.</p>"
+    items = "".join(_note(n, when, targets or []) for n in notes) or "<p>No notes yet.</p>"
     head = '<header><h1>Voice notes</h1><a href="/settings">Watch setup</a></header>'
     recorder = (
         '<form class="note recorder" id="rec" method="post" action="/notes/new/parts">'

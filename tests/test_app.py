@@ -208,9 +208,14 @@ def test_old_database_gains_fmt_column(tmp_path):
     assert store.get("old").mailed_at == 0 and store.get("old").mail_error == ""
 
 
-# ---- work mail ----
+# ---- routing: work mail and space inboxes ----
 
 WORK = ("arbeit", "work")
+SPACES = {
+    "coach": ("coaching", "training"),
+    "usa-2026": ("usa trip", "usa"),
+    "dev": ("raspberry pi", "pi"),
+}
 
 
 @pytest.mark.parametrize(
@@ -227,12 +232,45 @@ WORK = ("arbeit", "work")
     ],
 )
 def test_work_keyword_at_the_start(text, rest):
-    from voice_notes.mail import work_body
+    from voice_notes.route import strip
 
-    assert work_body(text, WORK) == rest
+    assert strip(text, WORK) == rest
 
 
-def make_config(tmp_path, **mail) -> Config:
+@pytest.mark.parametrize(
+    "text, target, rest",
+    [
+        ("Das ist für den USA-Trip: Motel in Moab buchen", "usa-2026", "Motel in Moab buchen"),
+        ("USA. Mietwagen prüfen", "usa-2026", "Mietwagen prüfen"),
+        ("Für die Session Raspberry Pi, Backup prüfen", "dev", "Backup prüfen"),
+        ("Pi: Watchtower Log ansehen", "dev", "Watchtower Log ansehen"),
+        ("Coaching: Knie zwickt bei km 8", "coach", "Knie zwickt bei km 8"),
+        ("Arbeit: Coaching-Termin absagen", "work", "Coaching-Termin absagen"),
+        ("Heute war das Training hart", None, None),
+    ],
+)
+def test_first_matching_route_wins(text, target, rest):
+    from voice_notes.route import WORK as W
+    from voice_notes.route import Route, match
+
+    routes = (Route(W, WORK),) + tuple(Route(f"inbox:{k}", v) for k, v in SPACES.items())
+    hit = match(text, routes)
+    if target is None:
+        assert hit is None
+    else:
+        assert (hit[0].target.removeprefix("inbox:"), hit[1]) == (target, rest)
+
+
+def test_parse_inboxes():
+    from voice_notes.route import parse_inboxes
+
+    assert parse_inboxes("coach=Coaching, training;dev=raspberry pi,pi;bad name=x;") == {
+        "coach": ("coaching", "training"),
+        "dev": ("raspberry pi", "pi"),
+    }
+
+
+def make_config(tmp_path, **extra) -> Config:
     return Config(
         data_dir=tmp_path,
         upload_token="t0ken",
@@ -246,18 +284,30 @@ def make_config(tmp_path, **mail) -> Config:
         stt_model="m",
         stt_language="de",
         timezone="Europe/Berlin",
-        **mail,
+        **extra,
     )
 
 
 @pytest.fixture
-def mail_env(tmp_path):
+def route_env(tmp_path):
+    inboxes = tmp_path / "inbox"
+    (inboxes / "coach").mkdir(parents=True)  # usa-2026 is configured but not mounted
     cfg = make_config(
-        tmp_path, smtp_host="smtp.test", smtp_user="me@example.test", work_mail_to="w@example.test"
+        tmp_path,
+        smtp_host="smtp.test",
+        smtp_user="me@example.test",
+        work_mail_to="w@example.test",
+        inbox_dir=inboxes,
+        inboxes={"coach": ("coaching",), "usa-2026": ("usa",)},
     )
     store = Store(tmp_path)
     # The fake transcriber answers by audio content, so each test picks its transcript.
-    texts = {b"WORK": "Arbeit: Angebot schreiben", b"PRIV": "Beine schwer"}
+    texts = {
+        b"WORK": "Arbeit: Angebot schreiben",
+        b"PRIV": "Beine schwer",
+        b"COACH": "Coaching: Knie zwickt",
+        b"USA": "USA: Motel buchen",
+    }
     sent = []
 
     def send(_cfg, note, audio):
@@ -268,42 +318,71 @@ def mail_env(tmp_path):
     worker = Worker(cfg, store, fn=lambda _c, audio, _f="ogg": texts[audio], send=send)
     worker.start = lambda: None
     worker.enqueue = worker.process
-    return TestClient(create_app(cfg, store, worker)), store, sent
+    return TestClient(create_app(cfg, store, worker)), store, sent, inboxes
 
 
-def test_work_note_is_mailed_once(mail_env):
-    client, store, sent = mail_env
+def test_work_note_is_mailed_once(route_env):
+    client, store, sent, _ = route_env
     put(client, "w1", 0, 1, b"WORK")
     assert sent == [("w1", "Arbeit: Angebot schreiben", b"WORK")]
     assert store.get("w1").mailed_at > 0
     client.post("/notes/w1/retry", headers=PROXY)  # transcribing again does not mail again
     assert len(sent) == 1
+    assert "Mailed to work" in client.get("/", headers=PROXY).text
+
+
+def test_coaching_note_is_filed_to_the_inbox(route_env):
+    client, store, sent, inboxes = route_env
+    put(client, "c1", 0, 1, b"COACH")
+    files = list((inboxes / "coach").iterdir())
+    assert sent == [] and len(files) == 1 and files[0].name.endswith("-c1.md")
+    text = files[0].read_text()
+    assert text.startswith("---\nnote: c1\n") and text.endswith("Coaching: Knie zwickt\n")
+    assert files[0].stat().st_mode & 0o777 == 0o660
+    note = store.get("c1")
+    assert note.filed_to == "coach" and note.filed_at > 0
+    assert "Filed to the coach inbox" in client.get("/", headers=PROXY).text
+
+
+def test_unmounted_inbox_is_no_target(route_env):
+    client, store, _, inboxes = route_env
+    put(client, "u1", 0, 1, b"USA")
+    assert store.get("u1").filed_at == 0 and not (inboxes / "usa-2026").exists()
     page = client.get("/", headers=PROXY).text
-    assert "Mailed to work" in page and "Mail to work again" in page
+    assert 'value="inbox:coach"' in page and "usa-2026" not in page
+    assert (
+        client.post("/notes/u1/send", data={"target": "inbox:usa-2026"}, headers=PROXY).status_code
+        == 404
+    )
 
 
-def test_other_notes_mail_only_from_the_button(mail_env):
-    client, store, sent = mail_env
+def test_other_notes_go_only_from_the_page(route_env):
+    client, store, sent, inboxes = route_env
     put(client, "p1", 0, 1, b"PRIV")
-    assert sent == [] and 'action="/notes/p1/mail"' in client.get("/", headers=PROXY).text
-    r = client.post("/notes/p1/mail", headers=PROXY, follow_redirects=False)
+    page = client.get("/", headers=PROXY).text
+    assert sent == [] and 'action="/notes/p1/send"' in page and 'value="work"' in page
+    r = client.post(
+        "/notes/p1/send", data={"target": "work"}, headers=PROXY, follow_redirects=False
+    )
     assert r.status_code == 303 and sent[0][0] == "p1" and store.get("p1").mailed_at > 0
+    client.post("/notes/p1/send", data={"target": "inbox:coach"}, headers=PROXY)
+    assert store.get("p1").filed_to == "coach" and len(list((inboxes / "coach").iterdir())) == 1
 
 
-def test_mail_failure_is_shown(mail_env):
-    client, store, sent = mail_env
+def test_mail_failure_is_shown(route_env):
+    client, store, _, _ = route_env
     put(client, "bad", 0, 1, b"PRIV")
-    client.post("/notes/bad/mail", headers=PROXY)
+    client.post("/notes/bad/send", data={"target": "work"}, headers=PROXY)
     note = store.get("bad")
     assert note.mailed_at == 0 and "535" in note.mail_error
     assert "Mail to work failed: 535" in client.get("/", headers=PROXY).text
 
 
-def test_no_mail_button_without_config(env):
+def test_no_targets_without_config(env):
     client, _, _ = env
     put(client, "n10", 0, 1, b"OggS")
-    assert "/mail" not in client.get("/", headers=PROXY).text
-    assert client.post("/notes/n10/mail", headers=PROXY).status_code == 404
+    assert "/send" not in client.get("/", headers=PROXY).text
+    assert client.post("/notes/n10/send", data={"target": "work"}, headers=PROXY).status_code == 404
 
 
 def test_mail_message(tmp_path):

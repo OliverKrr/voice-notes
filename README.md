@@ -25,13 +25,22 @@ for the watch app's settings. The page also records: its Record button uses the 
 MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
 part logic as the API, behind the proxy instead of the token.
 
-## Mail to work
+## Sending notes on: work mail and space inboxes
 
-With `NOTES_SMTP_HOST` and `NOTES_WORK_MAIL_TO` set, a note whose transcript starts with a work
-keyword ("Arbeit: …", "Für die Arbeit, …", "Das ist für die Arbeit. …"; the keywords are
-`NOTES_WORK_KEYWORDS`) is mailed there once, right after transcription: the transcript in the
-body, the audio attached. "Transcribe again" does not mail it a second time. Every transcribed note
-also gets a "Mail to work" button, and the page shows when a note was mailed or why the mail failed.
+A note addressed by a keyword near its start, after at most five filler words ("Arbeit: …",
+"Für die Arbeit, …", "Das ist für den USA-Trip. …"), goes on once, right after transcription
+(`src/voice_notes/route.py`). A keyword later in the sentence addresses nothing. Work keywords
+come first, then the inboxes in their configured order; the first match wins. "Transcribe
+again" never sends a note a second time. Every transcribed note also has a "Send" selector for
+any target, and the page shows where a note went or why it failed.
+
+- **Work mail** (`NOTES_SMTP_HOST` and `NOTES_WORK_MAIL_TO` set): the transcript in the body,
+  the audio attached.
+- **Space inboxes** (`NOTES_INBOX_DIR` and `NOTES_INBOXES` set): a Markdown file
+  `<YYYY-MM-DD-HHMM>-<id>.md` (frontmatter with id, time, duration; the transcript) in
+  `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
+  mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
+  user, whose sessions read and delete the files.
 
 ## Install on the phone
 
@@ -62,6 +71,8 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_SMTP_PASSWORD` | empty | |
 | `NOTES_WORK_MAIL_TO` | empty | Recipient of work notes; empty turns work mail off |
 | `NOTES_WORK_KEYWORDS` | `arbeit,work` | Words that mark a note as work when it starts with one |
+| `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
+| `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 
 ## Develop
 

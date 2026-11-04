@@ -1,7 +1,7 @@
 """Settings, read once from the environment."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -34,6 +34,9 @@ class Config:
     # Where notes that start with a work keyword go, and the keywords (comma separated).
     work_mail_to: str = ""
     work_keywords: tuple[str, ...] = ("arbeit", "work")
+    # Claude spaces' inboxes, mounted at <inbox_dir>/<space>, and the keywords addressing each.
+    inbox_dir: Path | None = None
+    inboxes: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def can_mail(self) -> bool:
@@ -41,6 +44,8 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
+        from .route import parse_inboxes
+
         env = os.environ
         return cls(
             data_dir=Path(env.get("NOTES_DATA_DIR", "/data")),
@@ -65,4 +70,6 @@ class Config:
                 for k in env.get("NOTES_WORK_KEYWORDS", "arbeit,work").split(",")
                 if k.strip()
             ),
+            inbox_dir=Path(env["NOTES_INBOX_DIR"]) if env.get("NOTES_INBOX_DIR") else None,
+            inboxes=parse_inboxes(env.get("NOTES_INBOXES", "")),
         )
