@@ -326,9 +326,15 @@ def test_work_note_is_mailed_once(route_env):
     put(client, "w1", 0, 1, b"WORK")
     assert sent == [("w1", "Arbeit: Angebot schreiben", b"WORK")]
     assert store.get("w1").mailed_at > 0
-    client.post("/notes/w1/retry", headers=PROXY)  # transcribing again does not mail again
+    # Sent notes are archived: audio gone, so no second transcription and no second mail.
+    assert client.post("/notes/w1/retry", headers=PROXY).status_code == 409
     assert len(sent) == 1
-    assert "Mailed to work" in client.get("/", headers=PROXY).text
+    assert "w1" not in client.get("/", headers=PROXY).text
+    page = client.get("/archive", headers=PROXY).text
+    assert "Mailed to work" in page and "by keyword" in page
+    note = store.get("w1")
+    assert note.archived_at > 0 and note.category == "work" and note.sent_via == "keyword"
+    assert not store.audio_path("w1").exists()
 
 
 def test_coaching_note_is_filed_to_the_inbox(route_env):
@@ -341,7 +347,7 @@ def test_coaching_note_is_filed_to_the_inbox(route_env):
     assert files[0].stat().st_mode & 0o777 == 0o660
     note = store.get("c1")
     assert note.filed_to == "coach" and note.filed_at > 0
-    assert "Filed to the coach inbox" in client.get("/", headers=PROXY).text
+    assert "Filed to the coach inbox" in client.get("/archive", headers=PROXY).text
 
 
 def test_unmounted_inbox_is_no_target(route_env):
@@ -512,3 +518,105 @@ def test_jev_request_and_answer(tmp_path):
     q = kw["json"]["questions"]["target"]
     assert kw["json"]["model"] == "jev-latest" and kw["json"]["state"] == "Coaching Knie"
     assert q["type"] == "choice" and set(q["criteria"]) == {"note", "inbox_coach"}
+
+
+# ---- archive, categories, Jev auto-send ----
+
+
+def test_archive_keeps_the_transcript_and_drops_the_audio(env):
+    client, store, _ = env
+    put(client, "a1", 0, 1, b"OggS")
+    r = client.post("/notes/a1/archive", headers=PROXY, follow_redirects=False)
+    assert r.status_code == 303
+    note = store.get("a1")
+    assert note.archived_at > 0 and note.transcript == "hallo welt"
+    assert not store.audio_path("a1").exists()
+    assert client.get("/notes/a1/audio", headers=PROXY).status_code == 404
+    front = client.get("/", headers=PROXY).text
+    assert 'id="a1"' not in front and "Archive (1)" in front
+    page = client.get("/archive", headers=PROXY).text
+    assert 'id="a1"' in page and "/notes/a1/audio" not in page and "audio deleted" in page
+    assert len(client.get("/api/notes", headers=TOKEN).json()) == 1  # the API lists both
+
+
+def test_category_by_hand_and_archive_filter(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    client, store, _ = jev_env(tmp_path, lambda *a: Suggestion("calendar", 0.99))
+    put(client, "c1", 0, 1, b"OggS")
+    put(client, "c2", 0, 1, b"OggS")
+    # calendar is no target, so even at 99 % nothing is sent; it only becomes the category.
+    assert store.get("c1").category == "calendar" and store.get("c1").archived_at == 0
+    client.post("/notes/c2/category", data={"category": "task"}, headers=PROXY)
+    assert store.get("c2").category == "task"
+    assert (
+        client.post("/notes/c2/category", data={"category": "nope"}, headers=PROXY).status_code
+        == 404
+    )
+    client.post("/notes/c1/archive", headers=PROXY)
+    client.post("/notes/c2/archive", headers=PROXY)
+    page = client.get("/archive", headers=PROXY).text
+    assert "Calendar (1)" in page and "Task (1)" in page and "All (2)" in page
+    only = client.get("/archive", params={"category": "task"}, headers=PROXY).text
+    assert 'id="c2"' in only and 'id="c1"' not in only
+
+
+def test_jev_sends_when_sure_enough(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    client, store, sent = jev_env(tmp_path, lambda *a: Suggestion("work", 0.9))
+    cfg = client.app.state.cfg
+    object.__setattr__(cfg, "jev_send_min", 0.85)
+    put(client, "s1", 0, 1, b"OggS")
+    note = store.get("s1")
+    assert sent == ["s1"] and note.sent_via == "jev" and note.archived_at > 0
+    assert "by Jev" in client.get("/archive", headers=PROXY).text
+
+
+def test_jev_below_threshold_or_off_sends_nothing(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    client, store, sent = jev_env(tmp_path, lambda *a: Suggestion("inbox:coach", 0.6))
+    object.__setattr__(client.app.state.cfg, "jev_send_min", 0.85)
+    put(client, "s2", 0, 1, b"OggS")
+    assert sent == [] and store.get("s2").filed_at == 0
+    assert store.get("s2").category == "inbox:coach"  # still the category
+
+
+def test_keyword_beats_jev(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    client, store, sent = jev_env(tmp_path, lambda *a: Suggestion("work", 0.99))
+    object.__setattr__(client.app.state.cfg, "jev_send_min", 0.85)
+    worker = Worker(
+        client.app.state.cfg,
+        store,
+        fn=lambda *a: "Coaching: Knie zwickt",
+        send=lambda *a: sent.append("mail"),
+        ask=lambda *a: Suggestion("work", 0.99),
+    )
+    store.put_part("k1", 0, 1, 0, 1, b"OggS")
+    worker.process("k1")
+    note = store.get("k1")
+    assert sent == [] and note.filed_to == "coach" and note.sent_via == "keyword"
+    assert note.category == "inbox:coach"
+
+
+def test_old_sent_notes_move_to_the_archive(tmp_path):
+    import sqlite3
+
+    store = Store(tmp_path)
+    store.put_part("o1", 0, 1, 1, 1, b"OggS")
+    store.put_part("o2", 0, 1, 2, 1, b"OggS")
+    store.set_filed("o1", "coach", 1_700_000_000)
+    store._db.close()
+    db = sqlite3.connect(tmp_path / "notes.db")  # as before the archive existed
+    for col in ("archived_at", "category", "sent_via"):
+        db.execute(f"ALTER TABLE notes DROP COLUMN {col}")
+    db.commit()
+    db.close()
+    store = Store(tmp_path)
+    o1, o2 = store.get("o1"), store.get("o2")
+    assert (o1.archived_at, o1.category) == (1_700_000_000, "inbox:coach")
+    assert not store.audio_path("o1").exists()
+    assert o2.archived_at == 0 and store.audio_path("o2").exists()

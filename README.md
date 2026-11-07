@@ -42,12 +42,19 @@ any target, and the page shows where a note went or why it failed.
   mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
   user, whose sessions read and delete the files.
 
-**Jev suggestions, shadow mode** (`NOTES_JEV_KEY` set): after each transcription the worker asks
-TypeSafe's Jev (`src/voice_notes/jev.py`) one `choice` question: just a note, one of the targets
-above, or a private mail, calendar event or task, which nothing sends yet. The page shows the
-answer ("Jev: Inbox: coach (92 %)") and `GET /api/notes` returns it as `jev_target` and
-`jev_confidence`; it triggers nothing, so keywords stay the only automatic sending. A failed
-request shows its error and leaves the note done.
+**Jev** (`NOTES_JEV_KEY` set): after each transcription the worker asks TypeSafe's Jev
+(`src/voice_notes/jev.py`) one `choice` question: just a note, one of the targets above, or a
+private mail, calendar event or task, which nothing sends yet. The page shows the answer
+("Jev: Inbox: coach (92 %)"), and it becomes the note's category unless one was set by hand. A
+keyword always wins; without one, Jev sends the note when its pick is a target and it is at least
+`NOTES_JEV_SEND_MIN` sure (0, the default, never). A failed request shows its error and leaves
+the note done.
+
+**Archive:** a note that went out (by keyword, Jev or the page's Send) moves to `/archive` and
+its audio is deleted; the transcript stays for good. "Archive" on the front page does the same by
+hand. The archive filters by category, and a note's category can be changed on either page.
+`GET /api/notes` lists front-page and archived notes alike, with `category`, `archived_at`,
+`sent_via` ("keyword", "jev", "page"), `jev_target` and `jev_confidence`.
 
 ## Install on the phone
 
@@ -83,6 +90,7 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |
 | `NOTES_JEV_URL` | `https://api.typesafe.ai/v1` | TypeSafe API base URL |
 | `NOTES_JEV_MODEL` | `jev-latest` | |
+| `NOTES_JEV_SEND_MIN` | `0` | Jev sends a note no keyword addressed at this confidence or above; 0 never |
 
 ## Develop
 

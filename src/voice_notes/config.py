@@ -41,6 +41,8 @@ class Config:
     jev_url: str = "https://api.typesafe.ai/v1"
     jev_key: str = ""
     jev_model: str = "jev-latest"
+    # Jev sends a note no keyword addressed when at least this sure (0..1); 0 never.
+    jev_send_min: float = 0.0
 
     @property
     def can_mail(self) -> bool:
@@ -79,4 +81,5 @@ class Config:
             jev_url=env.get("NOTES_JEV_URL", "https://api.typesafe.ai/v1").rstrip("/"),
             jev_key=env.get("NOTES_JEV_KEY", ""),
             jev_model=env.get("NOTES_JEV_MODEL", "jev-latest"),
+            jev_send_min=float(env.get("NOTES_JEV_SEND_MIN", "0") or 0),
         )

@@ -68,26 +68,40 @@ class Worker:
             self._store.mark_failed(note_id, _short(e))
             return
         self._store.set_transcript(note_id, text)
-        self.suggest(note_id, text)
+        jev_pick = self.suggest(note_id, text)
         # Sent on its own once; a later "transcribe again" does not send it a second time.
-        if note.mailed_at or note.filed_at:
+        if note.mailed_at or note.filed_at or note.archived_at:
             return
-        hit = route.match(text, self.routes())
+        routes = self.routes()
+        hit = route.match(text, routes)
         if hit:
-            self.send(note_id, hit[0].target)
-
-    def suggest(self, note_id: str, text: str) -> None:
-        """Ask Jev where the note would go and store the answer; it sends nothing."""
-        if not self._cfg.jev_key or not text:
+            self.send(note_id, hit[0].target, "keyword")
             return
+        if jev_pick is None:
+            return
+        if not note.category:
+            self._store.set_category(note_id, jev_pick.target)
+        sendable = jev_pick.target in {r.target for r in routes}
+        if sendable and 0 < self._cfg.jev_send_min <= jev_pick.confidence:
+            self.send(note_id, jev_pick.target, "jev")
+
+    def suggest(self, note_id: str, text: str) -> jev.Suggestion | None:
+        """Ask Jev where the note would go and store the answer; the caller decides on sending."""
+        if not self._cfg.jev_key or not text:
+            return None
         try:
             s = self._ask(self._cfg, text, jev.criteria(self.routes()))
         except Exception as e:  # a suggestion is optional; the note is done either way
             log.warning("asking Jev about %s failed: %s", note_id, e)
             self._store.set_jev(note_id, "", 0.0, _short(e))
-            return
+            return None
         log.info("Jev suggests %s for %s (%.2f)", s.target, note_id, s.confidence)
         self._store.set_jev(note_id, s.target, s.confidence)
+        return s
+
+    def categories(self) -> dict[str, str]:
+        """Every category a note can carry: the targets Jev chooses from."""
+        return jev.criteria(self.routes())
 
     def routes(self) -> tuple[route.Route, ...]:
         """Where notes can go, in the order their keywords are tried: work first."""
@@ -95,13 +109,19 @@ class Worker:
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 
-    def send(self, note_id: str, target: str) -> bool:
-        if target == route.WORK:
-            return self.mail(note_id)
+    def send(self, note_id: str, target: str, via: str = "page") -> bool:
+        """Send the note on; once it went, it carries the target as its category and is archived."""
         space = target.removeprefix("inbox:")
-        if target.startswith("inbox:") and space in inbox.available(self._cfg):
-            return self.file(note_id, space)
-        return False
+        if target == route.WORK:
+            ok = self.mail(note_id)
+        elif target.startswith("inbox:") and space in inbox.available(self._cfg):
+            ok = self.file(note_id, space)
+        else:
+            return False
+        if ok:
+            self._store.set_category(note_id, target)
+            self._store.archive(note_id, via)
+        return ok
 
     def file(self, note_id: str, space: str) -> bool:
         """File the note into a space's inbox now; the outcome is recorded on the note."""

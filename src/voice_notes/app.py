@@ -132,6 +132,9 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
                 "transcript": n.transcript,
                 "jev_target": n.jev_target,
                 "jev_confidence": n.jev_confidence,
+                "category": n.category,
+                "archived_at": n.archived_at,
+                "sent_via": n.sent_via,
             }
             for n in store.list(since)
         ]
@@ -141,10 +144,29 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     def when(ts: int) -> str:
         return datetime.fromtimestamp(ts, tz).strftime("%a %d.%m.%Y %H:%M")
 
+    def choices() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        targets = [(r.target, pages.label(r.target)) for r in worker.routes()]
+        categories = [(c, pages.label(c)) for c in worker.categories()]
+        return targets, categories
+
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def index() -> str:
-        targets = [(r.target, pages.label(r.target)) for r in worker.routes()]
-        return pages.index(store.list(), when, cfg.public_static_url, targets)
+        targets, categories = choices()
+        archived = len(store.list(archived=True))
+        return pages.index(
+            store.list(archived=False), when, cfg.public_static_url, targets, categories, archived
+        )
+
+    @app.get("/archive", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
+    def archive_page(category: str | None = None) -> str:
+        targets, categories = choices()
+        counts: dict[str, int] = {}
+        for n in store.list(archived=True):
+            counts[n.category] = counts.get(n.category, 0) + 1
+        notes = store.list(archived=True, category=category)
+        return pages.archive(
+            notes, counts, category, when, cfg.public_static_url, targets, categories
+        )
 
     @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def settings() -> str:
@@ -166,17 +188,38 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     @app.get("/notes/{note_id}/audio", dependencies=[Depends(require_proxy)])
     def audio(note_id: str) -> FileResponse:
         note = note_or_404(note_id)
+        if note.archived_at:
+            raise HTTPException(404, "audio deleted when archived")
         return FileResponse(store.audio_path(note_id), media_type=FORMATS[note.fmt])
 
     @app.post("/notes/{note_id}/transcript", dependencies=[Depends(require_proxy)])
     def edit(note_id: str, transcript: str = Form("")) -> RedirectResponse:
         note = note_or_404(note_id)
         store.set_transcript(note_id, transcript.strip(), note.status, note.error)
-        return RedirectResponse(f"/#{note_id}", status_code=303)
+        return back(note)
+
+    def back(note) -> RedirectResponse:
+        page = "/archive" if note.archived_at else "/"
+        return RedirectResponse(f"{page}#{note.id}", status_code=303)
+
+    @app.post("/notes/{note_id}/archive", dependencies=[Depends(require_proxy)])
+    def archive(note_id: str) -> RedirectResponse:
+        note_or_404(note_id)
+        store.archive(note_id)
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/notes/{note_id}/category", dependencies=[Depends(require_proxy)])
+    def category(note_id: str, category: str = Form("")) -> RedirectResponse:
+        note = note_or_404(note_id)
+        if category and category not in worker.categories() and category != note.category:
+            raise HTTPException(404, "no such category")
+        store.set_category(note_id, category)
+        return back(note)
 
     @app.post("/notes/{note_id}/retry", dependencies=[Depends(require_proxy)])
     def retry(note_id: str) -> RedirectResponse:
-        note_or_404(note_id)
+        if note_or_404(note_id).archived_at:
+            raise HTTPException(409, "archived notes have no audio left")
         store.retry(note_id)
         worker.enqueue(note_id)
         return RedirectResponse(f"/#{note_id}", status_code=303)
@@ -187,12 +230,12 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         if target not in {r.target for r in worker.routes()}:
             raise HTTPException(404, "no such target")
         worker.send(note_id, target)
-        return RedirectResponse(f"/#{note_id}", status_code=303)
+        return back(note_or_404(note_id))
 
     @app.post("/notes/{note_id}/delete", dependencies=[Depends(require_proxy)])
     def delete(note_id: str) -> RedirectResponse:
-        note_or_404(note_id)
+        note = note_or_404(note_id)
         store.delete(note_id)
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/archive" if note.archived_at else "/", status_code=303)
 
     return app

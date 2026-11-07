@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from html import escape
+from urllib.parse import quote
 
 from .store import DONE, FAILED, Note
 
@@ -34,6 +35,10 @@ button.danger { color:var(--danger); border-color:var(--danger); }
 button.big { font-size:1.1rem; padding:10px 22px; }
 button:disabled { opacity:.5; }
 code { word-break: break-all; background:var(--card); padding:2px 4px; border-radius:4px; }
+.chip { display:inline-block; padding:2px 10px; border-radius:999px; border:1px solid var(--muted);
+  color:var(--fg); text-decoration:none; font-size:.9rem; margin:0 6px 6px 0; }
+.chip.on { background:var(--accent); border-color:var(--accent); color:var(--bg); }
+nav.links a { margin-left:12px; }
 """
 
 # The page's recorder. Its upload base comes from the form's action, an attribute the proxy has
@@ -167,8 +172,24 @@ def _duration(s: int) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -> str:
+VIA = {"keyword": "by keyword", "jev": "by Jev", "page": "from the page"}
+
+
+def _options(choices: list[tuple[str, str]], selected: str = "") -> str:
+    return "".join(
+        f'<option value="{escape(v)}"{" selected" if v == selected else ""}>{escape(lbl)}</option>'
+        for v, lbl in choices
+    )
+
+
+def _note(
+    n: Note,
+    when: Callable[[int], str],
+    targets: list[tuple[str, str]],
+    categories: list[tuple[str, str]],
+) -> str:
     nid = escape(n.id)
+    archived = n.archived_at > 0
     if n.status == DONE:
         status = ""
     elif n.status == FAILED:
@@ -177,19 +198,28 @@ def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -
         status = '<p class="status status-pending">Transcribing…</p>'
     retry = (
         f'<form method="post" action="/notes/{nid}/retry"><button>Transcribe again</button></form>'
-        if n.status in (DONE, FAILED)
+        if n.status in (DONE, FAILED) and not archived
         else ""
     )
+    archive = (
+        f'<form method="post" action="/notes/{nid}/archive"><button>Archive</button></form>'
+        if n.status in (DONE, FAILED) and not archived
+        else ""
+    )
+    via = f" {VIA[n.sent_via]}" if n.sent_via in VIA else ""
     sent = ""
     if n.mailed_at:
-        sent += f'<p class="status">Mailed to work {escape(when(n.mailed_at))}</p>'
+        sent += f'<p class="status">Mailed to work {escape(when(n.mailed_at))}{via}</p>'
     if n.mail_error:
         sent += f'<p class="error">Mail to work failed: {escape(n.mail_error)}</p>'
     if n.filed_at:
         sent += (
             f'<p class="status">Filed to the {escape(n.filed_to)} inbox '
-            f"{escape(when(n.filed_at))}</p>"
+            f"{escape(when(n.filed_at))}{via}</p>"
         )
+    if archived:
+        sent += f'<p class="status">Archived {escape(when(n.archived_at))}; audio deleted</p>'
+
     if n.file_error:
         sent += f'<p class="error">Filing to an inbox failed: {escape(n.file_error)}</p>'
     if n.jev_target:
@@ -199,19 +229,29 @@ def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -
         )
     if n.jev_error:
         sent += f'<p class="error">Jev failed: {escape(n.jev_error)}</p>'
-    options = "".join(f'<option value="{escape(t)}">{escape(lbl)}</option>' for t, lbl in targets)
     send = (
         f'<form method="post" action="/notes/{nid}/send">'
-        f'<select name="target" aria-label="Send to">{options}</select> '
+        f'<select name="target" aria-label="Send to">{_options(targets)}</select> '
         "<button>Send</button></form>"
         if targets and n.status in (DONE, FAILED) and n.transcript
         else ""
     )
+    choices = [("", "No category")] + categories
+    if n.category and n.category not in dict(categories):
+        choices.append((n.category, label(n.category)))
+    category = (
+        f'<form method="post" action="/notes/{nid}/category">'
+        f'<select name="category" aria-label="Category">{_options(choices, n.category)}</select> '
+        "<button>Set</button></form>"
+        if categories and n.status in (DONE, FAILED)
+        else ""
+    )
+    audio = "" if archived else f'<audio controls preload="none" src="/notes/{nid}/audio"></audio>'
     return f"""
 <section class="note" id="{nid}">
   <div class="meta"><span>{escape(when(n.recorded_at))}</span>
     <span>{_duration(n.duration_s)} · {n.size_bytes // 1024} KB</span></div>
-  <audio controls preload="none" src="/notes/{nid}/audio"></audio>
+  {audio}
   {status}{sent}
   <form method="post" action="/notes/{nid}/transcript">
     <textarea name="transcript" aria-label="Transcript">{escape(n.transcript)}</textarea>
@@ -219,11 +259,24 @@ def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -
       <button type="button" data-share="text">Share text</button>
       <button type="button" data-share="audio">Share with audio</button></div>
   </form>
-  <div class="row">{retry}{send}
+  <div class="row">{category}</div>
+  <div class="row">{retry}{send}{archive}
     <form method="post" action="/notes/{nid}/delete"
       onsubmit="return confirm('Delete this note and its audio?')">
       <button class="danger">Delete</button></form></div>
 </section>"""
+
+
+def _header(title: str, archived: int | None) -> str:
+    links = (
+        '<a href="/">Notes</a>'
+        if archived is None
+        else f'<a href="/archive">Archive ({archived})</a>'
+    )
+    return (
+        f'<header><h1>{escape(title)}</h1><nav class="links">{links}'
+        '<a href="/settings">Watch setup</a></nav></header>'
+    )
 
 
 def index(
@@ -231,14 +284,41 @@ def index(
     when: Callable[[int], str],
     static_url: str = "",
     targets: list[tuple[str, str]] | None = None,
+    categories: list[tuple[str, str]] | None = None,
+    archived: int = 0,
 ) -> str:
-    items = "".join(_note(n, when, targets or []) for n in notes) or "<p>No notes yet.</p>"
-    head = '<header><h1>Voice notes</h1><a href="/settings">Watch setup</a></header>'
+    cats = categories or []
+    items = "".join(_note(n, when, targets or [], cats) for n in notes) or "<p>No notes.</p>"
     recorder = (
         '<form class="note recorder" id="rec" method="post" action="/notes/new/parts">'
         '<button class="big">Record</button> <span class="status"></span></form>'
     )
-    return _page("Voice notes", head + recorder + items, static_url)
+    return _page("Voice notes", _header("Voice notes", archived) + recorder + items, static_url)
+
+
+def archive(
+    notes: list[Note],
+    counts: dict[str, int],
+    current: str | None,
+    when: Callable[[int], str],
+    static_url: str = "",
+    targets: list[tuple[str, str]] | None = None,
+    categories: list[tuple[str, str]] | None = None,
+) -> str:
+    """Archived notes (transcript only), filtered by category through chips."""
+    total = sum(counts.values())
+    chips = f'<a class="chip{" on" if current is None else ""}" href="/archive">All ({total})</a>'
+    for cat, count in sorted(counts.items(), key=lambda kv: label(kv[0]).lower()):
+        on = " on" if cat == current else ""
+        name = label(cat) if cat else "No category"
+        chips += (
+            f'<a class="chip{on}" href="/archive?category={quote(cat)}">'
+            f"{escape(name)} ({count})</a>"
+        )
+    cats = categories or []
+    items = "".join(_note(n, when, targets or [], cats) for n in notes) or "<p>Nothing here.</p>"
+    body = _header("Archive", None) + f"<p>{chips}</p>" + items
+    return _page("Archive", body, static_url)
 
 
 def settings(upload_url: str, token: str, static_url: str = "") -> str:

@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS notes (
     file_error TEXT NOT NULL DEFAULT '',
     jev_target TEXT NOT NULL DEFAULT '',
     jev_confidence REAL NOT NULL DEFAULT 0,
-    jev_error TEXT NOT NULL DEFAULT ''
+    jev_error TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    archived_at INTEGER NOT NULL DEFAULT 0,
+    sent_via TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -55,6 +58,9 @@ ADDED_COLUMNS = {
     "jev_target": "TEXT NOT NULL DEFAULT ''",  # Jev's suggestion, shadow mode
     "jev_confidence": "REAL NOT NULL DEFAULT 0",
     "jev_error": "TEXT NOT NULL DEFAULT ''",
+    "category": "TEXT NOT NULL DEFAULT ''",  # archive
+    "archived_at": "INTEGER NOT NULL DEFAULT 0",
+    "sent_via": "TEXT NOT NULL DEFAULT ''",
 }
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
@@ -88,6 +94,12 @@ class Note:
     jev_target: str = ""
     jev_confidence: float = 0.0
     jev_error: str = ""
+    # A target name ("inbox:coach", "calendar", ...): from the keyword, Jev, or set by hand.
+    category: str = ""
+    # When the note left the front page; its audio is deleted then, the transcript stays.
+    archived_at: int = 0
+    # What sent it on: "keyword", "jev" or "page".
+    sent_via: str = ""
 
 
 @dataclass
@@ -114,6 +126,23 @@ class Store:
         for name, decl in ADDED_COLUMNS.items():
             if name not in cols:
                 self._db.execute(f"ALTER TABLE notes ADD COLUMN {name} {decl}")
+        self._db.commit()
+        if "archived_at" not in cols:
+            self._archive_sent()
+
+    def _archive_sent(self) -> None:
+        """Once, when the archive arrives: notes already sent on go there, as new ones will."""
+        rows = self._db.execute(
+            "SELECT id, fmt, mailed_at, filed_at, filed_to FROM notes"
+            " WHERE mailed_at > 0 OR filed_at > 0"
+        ).fetchall()
+        for r in rows:
+            category = "work" if r["mailed_at"] else f"inbox:{r['filed_to']}"
+            self._db.execute(
+                "UPDATE notes SET archived_at = ?, category = ? WHERE id = ?",
+                (max(r["mailed_at"], r["filed_at"]), category, r["id"]),
+            )
+            (self.audio_dir / f"{r['id']}.{r['fmt']}").unlink(missing_ok=True)
         self._db.commit()
 
     # ---- upload ----
@@ -188,13 +217,18 @@ class Store:
         with self._lock:
             return self._get(note_id)
 
-    def list(self, since: int = 0) -> list[Note]:
+    def list(
+        self, since: int = 0, archived: bool | None = None, category: str | None = None
+    ) -> list[Note]:
+        """Notes past receiving, newest first; `archived` and `category` filter when given."""
+        sql, args = "SELECT * FROM notes WHERE status != ? AND recorded_at >= ?", [RECEIVING, since]
+        if archived is not None:
+            sql += " AND archived_at " + ("> 0" if archived else "= 0")
+        if category is not None:
+            sql += " AND category = ?"
+            args.append(category)
         with self._lock:
-            rows = self._db.execute(
-                "SELECT * FROM notes WHERE status != ? AND recorded_at >= ?"
-                " ORDER BY recorded_at DESC",
-                (RECEIVING, since),
-            ).fetchall()
+            rows = self._db.execute(sql + " ORDER BY recorded_at DESC", args).fetchall()
         return [Note(**dict(r)) for r in rows]
 
     def pending_transcription(self) -> list[str]:
@@ -257,10 +291,31 @@ class Store:
             )
             self._db.commit()
 
+    def set_category(self, note_id: str, category: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE notes SET category = ? WHERE id = ?", (category, note_id))
+            self._db.commit()
+
+    def archive(self, note_id: str, via: str = "") -> None:
+        """Move the note off the front page and delete its audio; the transcript stays."""
+        with self._lock:
+            note = self._get(note_id)
+            if note is None:
+                return
+            self._db.execute(
+                "UPDATE notes SET archived_at = ?, sent_via = CASE WHEN ? = '' THEN sent_via"
+                " ELSE ? END WHERE id = ?",
+                (note.archived_at or int(time.time()), via, via, note_id),
+            )
+            self._db.commit()
+            (self.audio_dir / f"{note_id}.{note.fmt}").unlink(missing_ok=True)
+
     def retry(self, note_id: str) -> None:
+        """Queue the note for transcription again; an archived note has no audio left."""
         with self._lock:
             self._db.execute(
-                "UPDATE notes SET status = ?, error = '' WHERE id = ? AND status IN (?, ?)",
+                "UPDATE notes SET status = ?, error = '' WHERE id = ? AND status IN (?, ?)"
+                " AND archived_at = 0",
                 (STORED, note_id, FAILED, DONE),
             )
             self._db.commit()
