@@ -875,3 +875,18 @@ def test_google_token_is_cached_and_payloads(tmp_path):
     task_url, task_kw = calls[2]
     assert task_url.endswith("/lists/@default/tasks")
     assert task_kw["json"]["due"] == "2025-10-11T00:00:00.000Z" and t.link == "https://tasks/t"
+
+
+def test_calendar_table_names_german_weekdays():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from voice_notes.extract import calendar_table
+
+    table = calendar_table(datetime(2026, 11, 7, 18, 40, tzinfo=ZoneInfo("Europe/Berlin")), 4)
+    assert table.splitlines() == [
+        "Samstag 2026-11-07 (heute)",
+        "Sonntag 2026-11-08 (morgen)",
+        "Montag 2026-11-09",
+        "Dienstag 2026-11-10",
+    ]

@@ -23,16 +23,33 @@ PROMPTS = {
         '{"title": kurzer Titel ohne Datum, "start": "YYYY-MM-DDTHH:MM" Ortszeit oder '
         '"YYYY-MM-DD" bei ganztägig oder null, "duration_min": Zahl oder null, '
         '"all_day": true/false}. Relative Angaben ("morgen", "Freitag", "in zwei Wochen") '
-        "rechnest du vom Aufnahmezeitpunkt aus. Ohne erkennbares Datum ist start null."
+        "rechnest du vom Aufnahmezeitpunkt aus und nimmst das Datum aus der Kalendertabelle; "
+        '"Dienstag" oder "nächsten Dienstag" ist der erste Dienstag nach heute. '
+        "Ohne erkennbares Datum ist start null. Erfinde nichts, was nicht im Text steht."
     ),
     TASK: (
         "Du bekommst die Abschrift einer Sprachnotiz und den Zeitpunkt der Aufnahme. Lies daraus "
         "eine Aufgabe. Antworte nur mit JSON: "
         '{"title": kurzer Titel als Aufgabe, "due": "YYYY-MM-DD" oder null, '
         '"notes": weitere Details oder ""}. Relative Angaben rechnest du vom Aufnahmezeitpunkt '
-        "aus. Ohne genanntes Fälligkeitsdatum ist due null."
+        "aus und nimmst das Datum aus der Kalendertabelle. Erfinde nichts: due nur, wenn der Text "
+        "ein Datum oder eine Frist nennt, sonst null; notes nur mit Details, die im Text stehen "
+        'und nicht schon im Titel, sonst "".'
     ),
 }
+
+
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+
+
+def calendar_table(recorded: datetime, days: int = 21) -> str:
+    """The next weeks with their German weekdays: models get weekday arithmetic wrong."""
+    lines = []
+    for i in range(days):
+        d = recorded.date() + timedelta(days=i)
+        tag = " (heute)" if i == 0 else " (morgen)" if i == 1 else ""
+        lines.append(f"{WEEKDAYS[d.weekday()]} {d:%Y-%m-%d}{tag}")
+    return "\n".join(lines)
 
 
 class ExtractError(ValueError):
@@ -66,7 +83,11 @@ def ask(cfg: Config, kind: str, text: str, recorded: datetime) -> dict:
                 {"role": "system", "content": PROMPTS[kind]},
                 {
                     "role": "user",
-                    "content": f"Aufgenommen: {recorded:%A, %Y-%m-%d %H:%M}\n\n{text}",
+                    "content": (
+                        f"Aufgenommen: {WEEKDAYS[recorded.weekday()]}, "
+                        f"{recorded:%Y-%m-%d %H:%M}\n\nKalendertabelle:\n"
+                        f"{calendar_table(recorded)}\n\nNotiz:\n{text}"
+                    ),
                 },
             ],
         },
