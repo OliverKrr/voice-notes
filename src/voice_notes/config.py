@@ -37,6 +37,10 @@ class Config:
     # Claude spaces' inboxes, mounted at <inbox_dir>/<space>, and the keywords addressing each.
     inbox_dir: Path | None = None
     inboxes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # TypeSafe's Jev suggests a target for each note (shadow mode). Empty key: no suggestions.
+    jev_url: str = "https://api.typesafe.ai/v1"
+    jev_key: str = ""
+    jev_model: str = "jev-latest"
 
     @property
     def can_mail(self) -> bool:
@@ -72,4 +76,7 @@ class Config:
             ),
             inbox_dir=Path(env["NOTES_INBOX_DIR"]) if env.get("NOTES_INBOX_DIR") else None,
             inboxes=parse_inboxes(env.get("NOTES_INBOXES", "")),
+            jev_url=env.get("NOTES_JEV_URL", "https://api.typesafe.ai/v1").rstrip("/"),
+            jev_key=env.get("NOTES_JEV_KEY", ""),
+            jev_model=env.get("NOTES_JEV_MODEL", "jev-latest"),
         )

@@ -42,6 +42,13 @@ any target, and the page shows where a note went or why it failed.
   mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
   user, whose sessions read and delete the files.
 
+**Jev suggestions, shadow mode** (`NOTES_JEV_KEY` set): after each transcription the worker asks
+TypeSafe's Jev (`src/voice_notes/jev.py`) one `choice` question: just a note, one of the targets
+above, or a private mail, calendar event or task, which nothing sends yet. The page shows the
+answer ("Jev: Inbox: coach (92 %)") and `GET /api/notes` returns it as `jev_target` and
+`jev_confidence`; it triggers nothing, so keywords stay the only automatic sending. A failed
+request shows its error and leaves the note done.
+
 ## Install on the phone
 
 `/static/manifest.webmanifest` and the icons beside it need no proxy header, because Chrome
@@ -73,6 +80,9 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_WORK_KEYWORDS` | `arbeit,work` | Words that mark a note as work when it starts with one |
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
+| `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |
+| `NOTES_JEV_URL` | `https://api.typesafe.ai/v1` | TypeSafe API base URL |
+| `NOTES_JEV_MODEL` | `jev-latest` | |
 
 ## Develop
 

@@ -413,3 +413,102 @@ def test_mail_message(tmp_path):
     body, att = list(msg.iter_parts())
     assert "Arbeit: Angebot schreiben" in body.get_content() and "1:15 min" in body.get_content()
     assert att.get_content_type() == "audio/ogg" and att.get_payload(decode=True) == b"OggS"
+
+
+# ---- Jev suggestions (shadow mode) ----
+
+
+def jev_env(tmp_path, ask, key="jk"):
+    inboxes = tmp_path / "inbox"
+    (inboxes / "coach").mkdir(parents=True)
+    cfg = make_config(
+        tmp_path,
+        smtp_host="smtp.test",
+        work_mail_to="w@example.test",
+        inbox_dir=inboxes,
+        inboxes={"coach": ("coaching", "training")},
+        jev_key=key,
+    )
+    store = Store(tmp_path)
+    sent = []
+    worker = Worker(
+        cfg,
+        store,
+        fn=lambda _c, _a, _f="ogg": "Knie zwickt seit dem Lauf",
+        send=lambda _c, note, _a: sent.append(note.id),
+        ask=ask,
+    )
+    worker.start = lambda: None
+    worker.enqueue = worker.process
+    return TestClient(create_app(cfg, store, worker)), store, sent
+
+
+def test_jev_suggestion_is_stored_and_shown_but_sends_nothing(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    seen = {}
+
+    def ask(_cfg, text, options):
+        seen.update(text=text, options=options)
+        return Suggestion("inbox:coach", 0.92)
+
+    client, store, sent = jev_env(tmp_path, ask)
+    put(client, "j1", 0, 1, b"OggS")
+    assert seen["text"] == "Knie zwickt seit dem Lauf"
+    assert set(seen["options"]) == {"note", "work", "inbox:coach", "private", "calendar", "task"}
+    assert "coaching, training" in seen["options"]["inbox:coach"]
+    note = store.get("j1")
+    assert (note.jev_target, note.jev_confidence) == ("inbox:coach", 0.92)
+    assert sent == [] and note.filed_at == 0  # keywords stay the only trigger
+    assert "Jev: Inbox: coach (92 %)" in client.get("/", headers=PROXY).text
+    listed = client.get("/api/notes", headers=TOKEN).json()[0]
+    assert listed["jev_target"] == "inbox:coach"
+
+
+def test_jev_failure_is_shown_and_the_note_is_done(tmp_path):
+    def ask(*_):
+        raise RuntimeError("quota exceeded")
+
+    client, store, _ = jev_env(tmp_path, ask)
+    put(client, "j2", 0, 1, b"OggS")
+    note = store.get("j2")
+    assert note.status == "done" and note.jev_target == "" and "quota" in note.jev_error
+    assert "Jev failed: quota exceeded" in client.get("/", headers=PROXY).text
+
+
+def test_no_jev_key_asks_nothing(tmp_path):
+    calls = []
+    client, store, _ = jev_env(tmp_path, lambda *a: calls.append(a), key="")
+    put(client, "j3", 0, 1, b"OggS")
+    assert calls == [] and "Jev" not in client.get("/", headers=PROXY).text
+
+
+def test_jev_request_and_answer(tmp_path):
+    from unittest import mock
+
+    import httpx
+
+    from voice_notes import jev
+
+    cfg = make_config(tmp_path, jev_key="jk")
+    reply = {
+        "model": "jev-1.13.0",
+        "answers": {
+            "target": {
+                "type": "choice",
+                "choice": "inbox_coach",
+                "confidence": 0.81,
+                "probabilities": {"inbox_coach": 0.81, "note": 0.19},
+            }
+        },
+    }
+    resp = httpx.Response(200, json=reply, request=httpx.Request("POST", "https://x.test"))
+    with mock.patch.object(jev.httpx, "post", return_value=resp) as post:
+        s = jev.suggest(cfg, "Coaching Knie", {"note": "keep", "inbox:coach": "coach"})
+    assert s == jev.Suggestion("inbox:coach", 0.81)
+    url, kw = post.call_args.args[0], post.call_args.kwargs
+    assert url == "https://api.typesafe.ai/v1/systemone"
+    assert kw["headers"] == {"Authorization": "Bearer jk"}
+    q = kw["json"]["questions"]["target"]
+    assert kw["json"]["model"] == "jev-latest" and kw["json"]["state"] == "Coaching Knie"
+    assert q["type"] == "choice" and set(q["criteria"]) == {"note", "inbox_coach"}

@@ -130,6 +130,8 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
                 "duration_s": n.duration_s,
                 "status": n.status,
                 "transcript": n.transcript,
+                "jev_target": n.jev_target,
+                "jev_confidence": n.jev_confidence,
             }
             for n in store.list(since)
         ]
@@ -141,7 +143,7 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
 
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
     def index() -> str:
-        targets = [(r.target, _label(r.target)) for r in worker.routes()]
+        targets = [(r.target, pages.label(r.target)) for r in worker.routes()]
         return pages.index(store.list(), when, cfg.public_static_url, targets)
 
     @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
@@ -194,7 +196,3 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         return RedirectResponse("/", status_code=303)
 
     return app
-
-
-def _label(target: str) -> str:
-    return "Work mail" if target == "work" else f"Inbox: {target.removeprefix('inbox:')}"

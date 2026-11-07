@@ -37,7 +37,10 @@ CREATE TABLE IF NOT EXISTS notes (
     mail_error TEXT NOT NULL DEFAULT '',
     filed_to TEXT NOT NULL DEFAULT '',
     filed_at INTEGER NOT NULL DEFAULT 0,
-    file_error TEXT NOT NULL DEFAULT ''
+    file_error TEXT NOT NULL DEFAULT '',
+    jev_target TEXT NOT NULL DEFAULT '',
+    jev_confidence REAL NOT NULL DEFAULT 0,
+    jev_error TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -49,6 +52,9 @@ ADDED_COLUMNS = {
     "filed_to": "TEXT NOT NULL DEFAULT ''",  # space inboxes
     "filed_at": "INTEGER NOT NULL DEFAULT 0",
     "file_error": "TEXT NOT NULL DEFAULT ''",
+    "jev_target": "TEXT NOT NULL DEFAULT ''",  # Jev's suggestion, shadow mode
+    "jev_confidence": "REAL NOT NULL DEFAULT 0",
+    "jev_error": "TEXT NOT NULL DEFAULT ''",
 }
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
@@ -78,6 +84,10 @@ class Note:
     filed_to: str = ""
     filed_at: int = 0
     file_error: str = ""
+    # Where Jev would send the note and how sure it is (shown only), or why asking failed.
+    jev_target: str = ""
+    jev_confidence: float = 0.0
+    jev_error: str = ""
 
 
 @dataclass
@@ -236,6 +246,15 @@ class Store:
                     "UPDATE notes SET filed_to = ?, filed_at = ?, file_error = '' WHERE id = ?",
                     (space, at, note_id),
                 )
+            self._db.commit()
+
+    def set_jev(self, note_id: str, target: str, confidence: float, error: str = "") -> None:
+        """Record Jev's suggestion, or the error that replaced it."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE notes SET jev_target = ?, jev_confidence = ?, jev_error = ? WHERE id = ?",
+                (target, confidence, error, note_id),
+            )
             self._db.commit()
 
     def retry(self, note_id: str) -> None:

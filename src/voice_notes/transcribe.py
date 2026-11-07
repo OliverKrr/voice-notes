@@ -11,7 +11,7 @@ import time
 
 import httpx
 
-from . import inbox, mail, route
+from . import inbox, jev, mail, route
 from .config import Config
 from .store import FORMATS, Store
 
@@ -34,11 +34,12 @@ def transcribe(cfg: Config, audio: bytes, fmt: str = "ogg") -> str:
 
 
 class Worker:
-    def __init__(self, cfg: Config, store: Store, fn=transcribe, send=mail.send):
+    def __init__(self, cfg: Config, store: Store, fn=transcribe, send=mail.send, ask=jev.suggest):
         self._cfg = cfg
         self._store = store
         self._fn = fn
         self._send = send
+        self._ask = ask
         self._queue: queue.Queue[str] = queue.Queue()
 
     def start(self) -> None:
@@ -67,12 +68,26 @@ class Worker:
             self._store.mark_failed(note_id, _short(e))
             return
         self._store.set_transcript(note_id, text)
+        self.suggest(note_id, text)
         # Sent on its own once; a later "transcribe again" does not send it a second time.
         if note.mailed_at or note.filed_at:
             return
         hit = route.match(text, self.routes())
         if hit:
             self.send(note_id, hit[0].target)
+
+    def suggest(self, note_id: str, text: str) -> None:
+        """Ask Jev where the note would go and store the answer; it sends nothing."""
+        if not self._cfg.jev_key or not text:
+            return
+        try:
+            s = self._ask(self._cfg, text, jev.criteria(self.routes()))
+        except Exception as e:  # a suggestion is optional; the note is done either way
+            log.warning("asking Jev about %s failed: %s", note_id, e)
+            self._store.set_jev(note_id, "", 0.0, _short(e))
+            return
+        log.info("Jev suggests %s for %s (%.2f)", s.target, note_id, s.confidence)
+        self._store.set_jev(note_id, s.target, s.confidence)
 
     def routes(self) -> tuple[route.Route, ...]:
         """Where notes can go, in the order their keywords are tried: work first."""

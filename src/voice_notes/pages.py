@@ -136,6 +136,15 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 """
 
 
+def label(target: str) -> str:
+    """A target as the page names it."""
+    if target == "work":
+        return "Work mail"
+    if target.startswith("inbox:"):
+        return f"Inbox: {target.removeprefix('inbox:')}"
+    return {"note": "Just a note", "private": "Private mail"}.get(target, target.capitalize())
+
+
 def _page(title: str, body: str, static_url: str = "") -> str:
     # Absolute URLs on purpose: the proxy rewrites root-absolute ones onto its login prefix.
     install = (
@@ -183,6 +192,13 @@ def _note(n: Note, when: Callable[[int], str], targets: list[tuple[str, str]]) -
         )
     if n.file_error:
         sent += f'<p class="error">Filing to an inbox failed: {escape(n.file_error)}</p>'
+    if n.jev_target:
+        sent += (
+            f'<p class="status">Jev: {escape(label(n.jev_target))} '
+            f"({round(n.jev_confidence * 100)} %)</p>"
+        )
+    if n.jev_error:
+        sent += f'<p class="error">Jev failed: {escape(n.jev_error)}</p>'
     options = "".join(f'<option value="{escape(t)}">{escape(lbl)}</option>' for t, lbl in targets)
     send = (
         f'<form method="post" action="/notes/{nid}/send">'
