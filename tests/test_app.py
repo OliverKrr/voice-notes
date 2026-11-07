@@ -890,3 +890,25 @@ def test_calendar_table_names_german_weekdays():
         "Montag 2026-11-09",
         "Dienstag 2026-11-10",
     ]
+
+
+def test_snap_weekday_to_the_first_occurrence():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from voice_notes.extract import Event, snap_weekday
+
+    tz = ZoneInfo("Europe/Berlin")
+    sat = datetime(2026, 11, 7, 18, 40, tzinfo=tz)
+    late = datetime(2026, 11, 17, 15, 0, tzinfo=tz)  # Tuesday a week too late
+    ev = Event("Telefonat", late, late + timedelta(minutes=30))
+    snapped = snap_weekday(ev, "Nächsten Dienstag 15 Uhr Telefonat", sat)
+    assert snapped.start == datetime(2026, 11, 10, 15, 0, tzinfo=tz)
+    assert snapped.end - snapped.start == timedelta(minutes=30)
+    # "übernächsten" or "nächste Woche" keep the model's date; so do dates already right.
+    assert snap_weekday(ev, "Übernächsten Dienstag Telefonat", sat) == ev
+    assert snap_weekday(ev, "Dienstag nächste Woche Telefonat", sat) == ev
+    right = Event("x", late - timedelta(days=7), late - timedelta(days=7, minutes=-30))
+    assert snap_weekday(right, "Dienstag 15 Uhr", sat) == right
+    # A weekday the date does not fall on is not touched.
+    assert snap_weekday(ev, "Mittwoch Telefonat", sat) == ev

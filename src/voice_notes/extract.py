@@ -6,6 +6,7 @@ calendar note whose start cannot be resolved is refused rather than guessed.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -129,6 +130,27 @@ def parse_event(data: dict, tz: ZoneInfo, default_min: int = 60) -> Event:
     if not isinstance(minutes, int | float) or isinstance(minutes, bool) or not 0 < minutes <= 1440:
         minutes = default_min
     return Event(title, begin, begin + timedelta(minutes=int(minutes)))
+
+
+# "Dienstag", "nächsten Dienstag", "am Dienstag" mean the first Tuesday after the recording day;
+# phrases that push it further out leave the model's date alone.
+_FURTHER = re.compile(r"übernächst|nächste[nr]? woche|in \w+ wochen|kommende[nr]? woche", re.I)
+
+
+def snap_weekday(ev: Event, text: str, recorded: datetime) -> Event:
+    """Move an event the model put on a later occurrence of a named weekday to the first one."""
+    if isinstance(ev.start, datetime):
+        day = ev.start.date()
+    else:
+        day = ev.start
+    named = [i for i, w in enumerate(WEEKDAYS) if re.search(rf"\b{w}\b", text, re.I)]
+    if len(named) != 1 or day.weekday() != named[0] or _FURTHER.search(text):
+        return ev
+    first = recorded.date() + timedelta(days=(named[0] - recorded.weekday() - 1) % 7 + 1)
+    shift = first - day
+    if shift.days >= 0 or shift.days % 7:
+        return ev
+    return Event(ev.title, ev.start + shift, ev.end + shift)
 
 
 def parse_task(data: dict) -> Task:

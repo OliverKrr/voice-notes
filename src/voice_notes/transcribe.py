@@ -171,7 +171,8 @@ class Worker:
         try:
             data = self._read(self._cfg, kind, note.transcript, recorded)
             if kind == route.CALENDAR:
-                made = self._google.add_event(extract.parse_event(data, tz), context)
+                ev = extract.snap_weekday(extract.parse_event(data, tz), note.transcript, recorded)
+                made = self._google.add_event(ev, context)
             else:
                 made = self._google.add_task(extract.parse_task(data), context)
         except Exception as e:  # the page shows why and offers the target again
