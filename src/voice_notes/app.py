@@ -135,6 +135,12 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
                 "category": n.category,
                 "archived_at": n.archived_at,
                 "sent_via": n.sent_via,
+                "created_kind": n.created_kind,
+                "created_at": n.created_at,
+                "created_title": n.created_title,
+                "created_when": n.created_when,
+                "created_link": n.created_link,
+                "create_error": n.create_error,
             }
             for n in store.list(since)
         ]

@@ -37,6 +37,17 @@ class Config:
     # Notes for oneself: same SMTP account, another recipient. Empty recipient: no private mail.
     private_mail_to: str = ""
     private_keywords: tuple[str, ...] = ("privat", "private")
+    # Google Calendar and Tasks for one account (installed-app refresh token); empty: off.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_refresh_token: str = ""
+    google_calendar_id: str = "primary"
+    google_tasklist: str = "@default"
+    calendar_keywords: tuple[str, ...] = ("termin", "kalender")
+    task_keywords: tuple[str, ...] = ("aufgabe", "todo", "to-do")
+    # Chat model (same Generative APIs endpoint and key as transcription) that reads event and
+    # task fields out of a transcript.
+    extract_model: str = "mistral-small-3.2-24b-instruct-2506"
     # Claude spaces' inboxes, mounted at <inbox_dir>/<space>, and the keywords addressing each.
     inbox_dir: Path | None = None
     inboxes: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -54,6 +65,15 @@ class Config:
     @property
     def can_mail_private(self) -> bool:
         return bool(self.smtp_host and self.private_mail_to)
+
+    @property
+    def can_google(self) -> bool:
+        return bool(
+            self.google_client_id
+            and self.google_client_secret
+            and self.google_refresh_token
+            and self.stt_key
+        )
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -89,6 +109,15 @@ class Config:
                 for k in env.get("NOTES_PRIVATE_KEYWORDS", "privat,private").split(",")
                 if k.strip()
             ),
+            google_client_id=env.get("NOTES_GOOGLE_CLIENT_ID", ""),
+            google_client_secret=env.get("NOTES_GOOGLE_CLIENT_SECRET", ""),
+            google_refresh_token=env.get("NOTES_GOOGLE_REFRESH_TOKEN", ""),
+            google_calendar_id=env.get("NOTES_GOOGLE_CALENDAR_ID", "") or "primary",
+            google_tasklist=env.get("NOTES_GOOGLE_TASKLIST", "") or "@default",
+            calendar_keywords=_words(env.get("NOTES_CALENDAR_KEYWORDS", "termin,kalender")),
+            task_keywords=_words(env.get("NOTES_TASK_KEYWORDS", "aufgabe,todo,to-do")),
+            extract_model=env.get("NOTES_EXTRACT_MODEL", "")
+            or "mistral-small-3.2-24b-instruct-2506",
             inbox_dir=Path(env["NOTES_INBOX_DIR"]) if env.get("NOTES_INBOX_DIR") else None,
             inboxes=parse_inboxes(env.get("NOTES_INBOXES", "")),
             jev_url=env.get("NOTES_JEV_URL", "https://api.typesafe.ai/v1").rstrip("/"),
@@ -96,3 +125,7 @@ class Config:
             jev_model=env.get("NOTES_JEV_MODEL", "jev-latest"),
             jev_send_min=float(env.get("NOTES_JEV_SEND_MIN", "0") or 0),
         )
+
+
+def _words(spec: str) -> tuple[str, ...]:
+    return tuple(k.strip().lower() for k in spec.split(",") if k.strip())

@@ -39,6 +39,16 @@ any target, and the page shows where a note went or why it failed.
 - **Private mail** (`NOTES_SMTP_HOST` and `NOTES_PRIVATE_MAIL_TO` set): the same mail to one's own
   address, addressed by `NOTES_PRIVATE_KEYWORDS` ("Privat: ..."); tried after work, before the
   inboxes.
+- **Google Calendar and Tasks** (`NOTES_GOOGLE_CLIENT_ID`, `NOTES_GOOGLE_CLIENT_SECRET` and
+  `NOTES_GOOGLE_REFRESH_TOKEN` set): "Termin: ..." or "Aufgabe: ..." (keywords below), Jev's
+  `calendar`/`task` pick, or the Send selector. A chat model at the transcription endpoint
+  (`NOTES_EXTRACT_MODEL`, same key) reads title and time, or title and due date, out of the
+  transcript (`src/voice_notes/extract.py`); relative dates count from the recording time. The
+  event (60 min unless a duration is said) or task is created with the transcript as its
+  description (`src/voice_notes/google.py`), and the page shows "Added to calendar: Fri 10.10.
+  10:00 Zahnarzt" with a link. A calendar note without a resolvable date is not created; it stays
+  on the front page with "no time found". The refresh token comes from a one-time installed-app
+  sign-in with the scopes `calendar.events` and `tasks`.
 - **Space inboxes** (`NOTES_INBOX_DIR` and `NOTES_INBOXES` set): a Markdown file
   `<YYYY-MM-DD-HHMM>-<id>.md` (frontmatter with id, time, duration; the transcript) in
   `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
@@ -90,6 +100,14 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_WORK_KEYWORDS` | `arbeit,work` | Words that mark a note as work when it starts with one |
 | `NOTES_PRIVATE_MAIL_TO` | empty | Recipient of private notes; empty turns private mail off |
 | `NOTES_PRIVATE_KEYWORDS` | `privat,private` | Words that mark a note as private |
+| `NOTES_GOOGLE_CLIENT_ID` | empty | OAuth client (Desktop app) of the Google account; any of the three empty turns calendar and tasks off |
+| `NOTES_GOOGLE_CLIENT_SECRET` | empty | |
+| `NOTES_GOOGLE_REFRESH_TOKEN` | empty | Refresh token with the scopes `calendar.events` and `tasks` |
+| `NOTES_GOOGLE_CALENDAR_ID` | `primary` | Calendar new events go to |
+| `NOTES_GOOGLE_TASKLIST` | `@default` | Task list new tasks go to |
+| `NOTES_CALENDAR_KEYWORDS` | `termin,kalender` | Words that make a note a calendar event |
+| `NOTES_TASK_KEYWORDS` | `aufgabe,todo,to-do` | Words that make a note a task |
+| `NOTES_EXTRACT_MODEL` | `mistral-small-3.2-24b-instruct-2506` | Chat model at `NOTES_STT_URL` that reads event and task fields |
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |

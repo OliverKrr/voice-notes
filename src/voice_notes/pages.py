@@ -147,7 +147,13 @@ def label(target: str) -> str:
         return "Work mail"
     if target.startswith("inbox:"):
         return f"Inbox: {target.removeprefix('inbox:')}"
-    return {"note": "Just a note", "private": "Private mail"}.get(target, target.capitalize())
+    names = {
+        "note": "Just a note",
+        "private": "Private mail",
+        "calendar": "Calendar",
+        "task": "Task",
+    }
+    return names.get(target, target.capitalize())
 
 
 def _page(title: str, body: str, static_url: str = "") -> str:
@@ -218,6 +224,17 @@ def _note(
             f'<p class="status">Filed to the {escape(n.filed_to)} inbox '
             f"{escape(when(n.filed_at))}{via}</p>"
         )
+    if n.created_at:
+        where = "calendar" if n.created_kind == "calendar" else "tasks"
+        what = escape(" ".join(x for x in (n.created_when, n.created_title) if x))
+        link = (
+            f' <a href="{escape(n.created_link)}" target="_blank" rel="noopener">open</a>'
+            if n.created_link.startswith("https://")
+            else ""
+        )
+        sent += f'<p class="status">Added to {where}: {what}{via}{link}</p>'
+    if n.create_error:
+        sent += f'<p class="error">Adding to Google failed: {escape(n.create_error)}</p>'
     if archived:
         sent += f'<p class="status">Archived {escape(when(n.archived_at))}; audio deleted</p>'
 

@@ -13,7 +13,8 @@ from . import route
 from .config import Config
 
 NOTE = "note"
-# Targets Jev may suggest that may have no sender (private only with a recipient configured).
+# Targets Jev may always suggest; each is sendable only when configured (a private recipient,
+# Google for calendar and task), else it is a category only.
 SHADOW_ONLY = {
     "private": "A private mail to myself: personal errands, family, things to read later",
     "calendar": "A calendar event: an appointment, a meeting or a date to remember at a time",
@@ -37,8 +38,8 @@ def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
     """Jev's options, keyed by target. A space is described by the keywords that address it."""
     out = {NOTE: "Just keep the note; it needs no sending"}
     for r in routes:
-        if r.target == route.PRIVATE:
-            out[r.target] = SHADOW_ONLY["private"]
+        if r.target in SHADOW_ONLY:
+            out[r.target] = SHADOW_ONLY[r.target]
         elif r.target == route.WORK:
             out[r.target] = (
                 "A mail to my work account: anything about my job, colleagues, customers"

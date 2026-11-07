@@ -44,7 +44,13 @@ CREATE TABLE IF NOT EXISTS notes (
     category TEXT NOT NULL DEFAULT '',
     archived_at INTEGER NOT NULL DEFAULT 0,
     sent_via TEXT NOT NULL DEFAULT '',
-    mailed_to TEXT NOT NULL DEFAULT ''
+    mailed_to TEXT NOT NULL DEFAULT '',
+    created_kind TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    created_title TEXT NOT NULL DEFAULT '',
+    created_when TEXT NOT NULL DEFAULT '',
+    created_link TEXT NOT NULL DEFAULT '',
+    create_error TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -63,6 +69,12 @@ ADDED_COLUMNS = {
     "archived_at": "INTEGER NOT NULL DEFAULT 0",
     "sent_via": "TEXT NOT NULL DEFAULT ''",
     "mailed_to": "TEXT NOT NULL DEFAULT ''",  # private mail
+    "created_kind": "TEXT NOT NULL DEFAULT ''",  # Google Calendar and Tasks
+    "created_at": "INTEGER NOT NULL DEFAULT 0",
+    "created_title": "TEXT NOT NULL DEFAULT ''",
+    "created_when": "TEXT NOT NULL DEFAULT ''",
+    "created_link": "TEXT NOT NULL DEFAULT ''",
+    "create_error": "TEXT NOT NULL DEFAULT ''",
 }
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
@@ -104,6 +116,14 @@ class Note:
     sent_via: str = ""
     # Where the last mail went: "work" ('' on rows from before) or "private".
     mailed_to: str = ""
+    # What the note became in Google ("calendar" or "task"), when, its title, time and link, or
+    # why the last try failed.
+    created_kind: str = ""
+    created_at: int = 0
+    created_title: str = ""
+    created_when: str = ""
+    created_link: str = ""
+    create_error: str = ""
 
 
 @dataclass
@@ -294,6 +314,28 @@ class Store:
                 "UPDATE notes SET jev_target = ?, jev_confidence = ?, jev_error = ? WHERE id = ?",
                 (target, confidence, error, note_id),
             )
+            self._db.commit()
+
+    def set_created(
+        self,
+        note_id: str,
+        kind: str,
+        at: int,
+        title: str = "",
+        when: str = "",
+        link: str = "",
+        error: str = "",
+    ) -> None:
+        """Record a Google Calendar or Tasks entry, or the error of the last try."""
+        with self._lock:
+            if error:
+                self._db.execute("UPDATE notes SET create_error = ? WHERE id = ?", (error, note_id))
+            else:
+                self._db.execute(
+                    "UPDATE notes SET created_kind = ?, created_at = ?, created_title = ?,"
+                    " created_when = ?, created_link = ?, create_error = '' WHERE id = ?",
+                    (kind, at, title, when, link, note_id),
+                )
             self._db.commit()
 
     def set_category(self, note_id: str, category: str) -> None:

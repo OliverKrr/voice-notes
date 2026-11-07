@@ -9,11 +9,14 @@ import queue
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import inbox, jev, mail, route
+from . import extract, inbox, jev, mail, route
 from .config import Config
+from .google import Google
 from .store import FORMATS, Store
 
 log = logging.getLogger(__name__)
@@ -35,12 +38,23 @@ def transcribe(cfg: Config, audio: bytes, fmt: str = "ogg") -> str:
 
 
 class Worker:
-    def __init__(self, cfg: Config, store: Store, fn=transcribe, send=mail.send, ask=jev.suggest):
+    def __init__(
+        self,
+        cfg: Config,
+        store: Store,
+        fn=transcribe,
+        send=mail.send,
+        ask=jev.suggest,
+        read=extract.ask,
+        google: Google | None = None,
+    ):
         self._cfg = cfg
         self._store = store
         self._fn = fn
         self._send = send
         self._ask = ask
+        self._read = read
+        self._google = google or Google(cfg)
         self._queue: queue.Queue[str] = queue.Queue()
 
     def start(self) -> None:
@@ -71,7 +85,7 @@ class Worker:
         self._store.set_transcript(note_id, text)
         jev_pick = self.suggest(note_id, text)
         # Sent on its own once; a later "transcribe again" does not send it a second time.
-        if note.mailed_at or note.filed_at or note.archived_at:
+        if note.mailed_at or note.filed_at or note.created_at or note.archived_at:
             return
         routes = self.routes()
         hit = route.match(text, routes)
@@ -109,6 +123,9 @@ class Worker:
         out = [route.Route(route.WORK, self._cfg.work_keywords)] if self._cfg.can_mail else []
         if self._cfg.can_mail_private:
             out.append(route.Route(route.PRIVATE, self._cfg.private_keywords))
+        if self._cfg.can_google:
+            out.append(route.Route(route.CALENDAR, self._cfg.calendar_keywords))
+            out.append(route.Route(route.TASK, self._cfg.task_keywords))
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 
@@ -117,6 +134,8 @@ class Worker:
         space = target.removeprefix("inbox:")
         if target in (route.WORK, route.PRIVATE):
             ok = self.mail(note_id, target)
+        elif target in (route.CALENDAR, route.TASK) and self._cfg.can_google:
+            ok = self.create(note_id, target)
         elif target.startswith("inbox:") and space in inbox.available(self._cfg):
             ok = self.file(note_id, space)
         else:
@@ -139,6 +158,28 @@ class Worker:
             return False
         log.info("filed %s to the %s inbox", note_id, space)
         self._store.set_filed(note_id, space, int(time.time()))
+        return True
+
+    def create(self, note_id: str, kind: str) -> bool:
+        """Read the event or task out of the transcript and create it in Google."""
+        note = self._store.get(note_id)
+        if note is None or not note.transcript:
+            return False
+        tz = ZoneInfo(self._cfg.timezone)
+        recorded = datetime.fromtimestamp(note.recorded_at or note.received_at, tz)
+        context = f"{note.transcript}\n\n(Sprachnotiz vom {recorded:%d.%m.%Y %H:%M})"
+        try:
+            data = self._read(self._cfg, kind, note.transcript, recorded)
+            if kind == route.CALENDAR:
+                made = self._google.add_event(extract.parse_event(data, tz), context)
+            else:
+                made = self._google.add_task(extract.parse_task(data), context)
+        except Exception as e:  # the page shows why and offers the target again
+            log.warning("creating a %s from %s failed: %s", kind, note_id, e)
+            self._store.set_created(note_id, kind, 0, error=_short(e))
+            return False
+        log.info("created a %s from %s", kind, note_id)
+        self._store.set_created(note_id, kind, int(time.time()), made.title, made.when, made.link)
         return True
 
     def mail(self, note_id: str, target: str = route.WORK) -> bool:

@@ -684,3 +684,194 @@ def test_jev_sends_private_when_sure(tmp_path):
     store.put_part("p2", 0, 1, 0, 1, b"OggS")
     worker.process("p2")
     assert got == ["me@example.test"] and store.get("p2").sent_via == "jev"
+
+
+# ---- Google Calendar and Tasks ----
+
+GOOGLE = dict(
+    smtp_host="",
+    google_client_id="cid",
+    google_client_secret="csec",
+    google_refresh_token="rtok",
+)
+
+
+class FakeGoogle:
+    def __init__(self):
+        self.events, self.tasks = [], []
+
+    def add_event(self, ev, description):
+        from voice_notes.google import Created
+
+        self.events.append((ev, description))
+        return Created(ev.title, f"{ev.start:%a %d.%m. %H:%M}", "https://calendar.test/e1")
+
+    def add_task(self, task, notes):
+        from voice_notes.google import Created
+
+        self.tasks.append((task, notes))
+        return Created(task.title, "", "https://tasks.test/t1")
+
+
+def google_env(tmp_path, text, answer, ask=None, **extra):
+    cfg = make_config(tmp_path, **(GOOGLE | extra))
+    store = Store(tmp_path)
+    g = FakeGoogle()
+    seen = []
+
+    def read(_cfg, kind, transcript, recorded):
+        seen.append((kind, transcript, recorded))
+        return answer
+
+    worker = Worker(
+        cfg, store, fn=lambda *a: text, read=read, google=g, **({"ask": ask} if ask else {})
+    )
+    worker.start = lambda: None
+    worker.enqueue = worker.process
+    return TestClient(create_app(cfg, store, worker)), store, g, seen
+
+
+def test_calendar_keyword_creates_the_event(tmp_path):
+    client, store, g, seen = google_env(
+        tmp_path,
+        "Termin: morgen um zehn Zahnarzt",
+        {"title": "Zahnarzt", "start": "2025-10-10T10:00", "duration_min": 30, "all_day": False},
+    )
+    put(client, "g1", 0, 1, b"OggS")
+    assert seen[0][0] == "calendar" and str(seen[0][2].tzinfo) == "Europe/Berlin"
+    ev, description = g.events[0]
+    assert ev.title == "Zahnarzt" and ev.start.hour == 10 and (ev.end - ev.start).seconds == 1800
+    assert "Termin: morgen um zehn Zahnarzt" in description
+    note = store.get("g1")
+    assert note.created_kind == "calendar" and note.created_at > 0 and note.archived_at > 0
+    assert note.category == "calendar" and note.sent_via == "keyword"
+    page = client.get("/archive", headers=PROXY).text
+    assert "Added to calendar: Fri 10.10. 10:00 Zahnarzt" in page
+    assert 'href="https://calendar.test/e1"' in page
+    assert (
+        client.get("/api/notes", headers=TOKEN).json()[0]["created_link"]
+        == "https://calendar.test/e1"
+    )
+
+
+def test_calendar_note_without_a_time_stays_on_the_front_page(tmp_path):
+    client, store, g, _ = google_env(
+        tmp_path, "Termin: irgendwann Zahnarzt", {"title": "Zahnarzt", "start": None}
+    )
+    put(client, "g2", 0, 1, b"OggS")
+    note = store.get("g2")
+    assert g.events == [] and note.archived_at == 0 and note.create_error == "no time found"
+    assert "Adding to Google failed: no time found" in client.get("/", headers=PROXY).text
+
+
+def test_jev_creates_a_task_when_sure(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    client, store, g, _ = google_env(
+        tmp_path,
+        "Reifen wechseln lassen bis Ende des Monats",
+        {"title": "Reifen wechseln lassen", "due": "2025-10-31", "notes": ""},
+        ask=lambda *a: Suggestion("task", 0.93),
+        jev_key="k",
+        jev_send_min=0.85,
+    )
+    put(client, "g3", 0, 1, b"OggS")
+    task, _ = g.tasks[0]
+    assert task.title == "Reifen wechseln lassen" and task.due.isoformat() == "2025-10-31"
+    note = store.get("g3")
+    assert note.created_kind == "task" and note.sent_via == "jev" and note.archived_at > 0
+    assert "Added to tasks: Reifen wechseln lassen" in client.get("/archive", headers=PROXY).text
+
+
+def test_calendar_and_task_need_the_google_config(tmp_path):
+    from voice_notes import jev
+
+    off = Worker(make_config(tmp_path), None)
+    on = Worker(make_config(tmp_path, **GOOGLE), None, google=FakeGoogle())
+    assert off.routes() == ()
+    assert [r.target for r in on.routes()] == ["calendar", "task"]
+    assert {"calendar", "task"} <= set(jev.criteria(off.routes()))  # still categories
+    assert off.send("x", "calendar") is False
+
+
+def test_parse_event_and_task():
+    from zoneinfo import ZoneInfo
+
+    import pytest as pt
+
+    from voice_notes.extract import ExtractError, parse_event, parse_task
+
+    tz = ZoneInfo("Europe/Berlin")
+    ev = parse_event({"title": " Zahnarzt ", "start": "2025-10-10T10:00"}, tz)
+    assert ev.title == "Zahnarzt" and (ev.end - ev.start).seconds == 3600 and ev.start.tzinfo
+    day = parse_event({"title": "Geburtstag Mama", "start": "2025-10-12", "all_day": True}, tz)
+    assert day.start.isoformat() == "2025-10-12" and day.end.isoformat() == "2025-10-13"
+    for bad in ({"title": "x"}, {"title": "x", "start": "nächste Woche"}, {"start": "2025-10-10"}):
+        with pt.raises(ExtractError):
+            parse_event(bad, tz)
+    assert parse_task({"title": "Milch", "due": None}).due is None
+    assert (
+        parse_task({"title": "Milch", "due": "2025-10-11", "notes": "2 Liter"}).notes == "2 Liter"
+    )
+
+
+def test_extract_request(tmp_path):
+    import json
+    from datetime import datetime
+    from unittest import mock
+
+    import httpx
+
+    from voice_notes import extract
+
+    cfg = make_config(tmp_path)
+    answer = {"choices": [{"message": {"content": json.dumps({"title": "Zahnarzt"})}}]}
+    resp = httpx.Response(200, json=answer, request=httpx.Request("POST", "https://x.test"))
+    with mock.patch.object(extract.httpx, "post", return_value=resp) as post:
+        data = extract.ask(cfg, "calendar", "Termin Zahnarzt", datetime(2025, 10, 9, 18, 30))
+    assert data == {"title": "Zahnarzt"}
+    url, body = post.call_args.args[0], post.call_args.kwargs["json"]
+    assert url == "https://stt.test/v1/chat/completions"
+    assert body["model"] == cfg.extract_model and body["response_format"] == {"type": "json_object"}
+    assert "2025-10-09 18:30" in body["messages"][1]["content"]
+
+
+def test_google_token_is_cached_and_payloads(tmp_path):
+    from datetime import date, datetime
+    from unittest import mock
+    from zoneinfo import ZoneInfo
+
+    import httpx
+
+    from voice_notes import google
+    from voice_notes.extract import Event, Task
+
+    cfg = make_config(tmp_path, **GOOGLE)
+    req = httpx.Request("POST", "https://x.test")
+    calls = []
+
+    def post(url, **kw):
+        calls.append((url, kw))
+        if url == google.TOKEN_URL:
+            return httpx.Response(200, json={"access_token": "at", "expires_in": 3600}, request=req)
+        if "calendar" in url:
+            return httpx.Response(200, json={"htmlLink": "https://cal/e"}, request=req)
+        return httpx.Response(200, json={"webViewLink": "https://tasks/t"}, request=req)
+
+    g = google.Google(cfg)
+    tz = ZoneInfo("Europe/Berlin")
+    start = datetime(2025, 10, 10, 10, 0, tzinfo=tz)
+    with mock.patch.object(google.httpx, "post", side_effect=post):
+        made = g.add_event(Event("Zahnarzt", start, start.replace(hour=11)), "desc")
+        t = g.add_task(Task("Milch", date(2025, 10, 11), ""), "n")
+    assert [c[0] for c in calls].count(google.TOKEN_URL) == 1  # cached
+    token_form = calls[0][1]["data"]
+    assert token_form["refresh_token"] == "rtok" and token_form["grant_type"] == "refresh_token"
+    ev_url, ev_kw = calls[1]
+    assert ev_url.endswith("/calendars/primary/events")
+    assert ev_kw["headers"] == {"Authorization": "Bearer at"}
+    assert ev_kw["json"]["start"] == {"dateTime": start.isoformat(), "timeZone": "Europe/Berlin"}
+    assert made.link == "https://cal/e" and made.when == "Fri 10.10. 10:00"
+    task_url, task_kw = calls[2]
+    assert task_url.endswith("/lists/@default/tasks")
+    assert task_kw["json"]["due"] == "2025-10-11T00:00:00.000Z" and t.link == "https://tasks/t"

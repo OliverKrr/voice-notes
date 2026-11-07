@@ -1,0 +1,123 @@
+"""Turn a transcript into a calendar event or a task: one JSON call to a chat model.
+
+Scaleway's Generative APIs speak the OpenAI chat format, under the same key as the
+transcription. The model answers JSON only; everything it returns is checked here, and a
+calendar note whose start cannot be resolved is refused rather than guessed.
+"""
+
+import json
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from .config import Config
+
+CALENDAR, TASK = "calendar", "task"
+
+PROMPTS = {
+    CALENDAR: (
+        "Du bekommst die Abschrift einer Sprachnotiz und den Zeitpunkt der Aufnahme. Lies daraus "
+        "einen Kalendertermin. Antworte nur mit JSON: "
+        '{"title": kurzer Titel ohne Datum, "start": "YYYY-MM-DDTHH:MM" Ortszeit oder '
+        '"YYYY-MM-DD" bei ganztägig oder null, "duration_min": Zahl oder null, '
+        '"all_day": true/false}. Relative Angaben ("morgen", "Freitag", "in zwei Wochen") '
+        "rechnest du vom Aufnahmezeitpunkt aus. Ohne erkennbares Datum ist start null."
+    ),
+    TASK: (
+        "Du bekommst die Abschrift einer Sprachnotiz und den Zeitpunkt der Aufnahme. Lies daraus "
+        "eine Aufgabe. Antworte nur mit JSON: "
+        '{"title": kurzer Titel als Aufgabe, "due": "YYYY-MM-DD" oder null, '
+        '"notes": weitere Details oder ""}. Relative Angaben rechnest du vom Aufnahmezeitpunkt '
+        "aus. Ohne genanntes Fälligkeitsdatum ist due null."
+    ),
+}
+
+
+class ExtractError(ValueError):
+    """The model's answer was unusable; the message goes on the note."""
+
+
+@dataclass(frozen=True)
+class Event:
+    title: str
+    start: datetime | date  # a date for all-day events
+    end: datetime | date
+
+
+@dataclass(frozen=True)
+class Task:
+    title: str
+    due: date | None
+    notes: str
+
+
+def ask(cfg: Config, kind: str, text: str, recorded: datetime) -> dict:
+    """The model's raw JSON answer for one note."""
+    r = httpx.post(
+        f"{cfg.stt_url}/chat/completions",
+        headers={"Authorization": f"Bearer {cfg.stt_key}"},
+        json={
+            "model": cfg.extract_model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": PROMPTS[kind]},
+                {
+                    "role": "user",
+                    "content": f"Aufgenommen: {recorded:%A, %Y-%m-%d %H:%M}\n\n{text}",
+                },
+            ],
+        },
+        timeout=60,
+    )
+    r.raise_for_status()
+    content = r.json()["choices"][0]["message"]["content"]
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as e:
+        raise ExtractError(f"model answered no JSON: {content[:80]}") from e
+    if not isinstance(data, dict):
+        raise ExtractError("model answered no JSON object")
+    return data
+
+
+def _title(data: dict) -> str:
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ExtractError("no title found")
+    return " ".join(title.split())[:200]
+
+
+def parse_event(data: dict, tz: ZoneInfo, default_min: int = 60) -> Event:
+    title = _title(data)
+    start = data.get("start")
+    if not isinstance(start, str) or not start.strip():
+        raise ExtractError("no time found")
+    all_day = data.get("all_day") is True or len(start.strip()) == 10
+    try:
+        if all_day:
+            day = date.fromisoformat(start.strip()[:10])
+            return Event(title, day, day + timedelta(days=1))
+        begin = datetime.fromisoformat(start.strip())
+    except ValueError as e:
+        raise ExtractError(f"no time found ({start[:40]})") from e
+    begin = begin.replace(tzinfo=tz) if begin.tzinfo is None else begin.astimezone(tz)
+    minutes = data.get("duration_min")
+    if not isinstance(minutes, int | float) or isinstance(minutes, bool) or not 0 < minutes <= 1440:
+        minutes = default_min
+    return Event(title, begin, begin + timedelta(minutes=int(minutes)))
+
+
+def parse_task(data: dict) -> Task:
+    title = _title(data)
+    due = data.get("due")
+    day = None
+    if isinstance(due, str) and due.strip():
+        try:
+            day = date.fromisoformat(due.strip()[:10])
+        except ValueError as e:
+            raise ExtractError(f"due date unreadable ({due[:40]})") from e
+    notes = data.get("notes")
+    return Task(title, day, notes.strip() if isinstance(notes, str) else "")
