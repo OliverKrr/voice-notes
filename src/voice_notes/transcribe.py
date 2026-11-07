@@ -8,6 +8,7 @@ import logging
 import queue
 import threading
 import time
+from dataclasses import replace
 
 import httpx
 
@@ -106,14 +107,16 @@ class Worker:
     def routes(self) -> tuple[route.Route, ...]:
         """Where notes can go, in the order their keywords are tried: work first."""
         out = [route.Route(route.WORK, self._cfg.work_keywords)] if self._cfg.can_mail else []
+        if self._cfg.can_mail_private:
+            out.append(route.Route(route.PRIVATE, self._cfg.private_keywords))
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 
     def send(self, note_id: str, target: str, via: str = "page") -> bool:
         """Send the note on; once it went, it carries the target as its category and is archived."""
         space = target.removeprefix("inbox:")
-        if target == route.WORK:
-            ok = self.mail(note_id)
+        if target in (route.WORK, route.PRIVATE):
+            ok = self.mail(note_id, target)
         elif target.startswith("inbox:") and space in inbox.available(self._cfg):
             ok = self.file(note_id, space)
         else:
@@ -138,19 +141,30 @@ class Worker:
         self._store.set_filed(note_id, space, int(time.time()))
         return True
 
-    def mail(self, note_id: str) -> bool:
-        """Mail the note to work now; the outcome is recorded on the note."""
+    def mail(self, note_id: str, target: str = route.WORK) -> bool:
+        """Mail the note to work, or privately, now; the outcome is recorded on the note."""
         note = self._store.get(note_id)
-        if note is None or not self._cfg.can_mail:
+        private = target == route.PRIVATE
+        if note is None or not (self._cfg.can_mail_private if private else self._cfg.can_mail):
             return False
+        # The private mail is the work mail with another recipient and its own keywords.
+        cfg = (
+            replace(
+                self._cfg,
+                work_mail_to=self._cfg.private_mail_to,
+                work_keywords=self._cfg.private_keywords,
+            )
+            if private
+            else self._cfg
+        )
         try:
-            self._send(self._cfg, note, self._store.audio_path(note_id))
+            self._send(cfg, note, self._store.audio_path(note_id))
         except Exception as e:  # the page shows the error and offers the button again
-            log.warning("mailing %s failed: %s", note_id, e)
+            log.warning("mailing %s (%s) failed: %s", note_id, target, e)
             self._store.set_mailed(note_id, 0, _short(e))
             return False
-        log.info("mailed %s to work", note_id)
-        self._store.set_mailed(note_id, int(time.time()))
+        log.info("mailed %s (%s)", note_id, target)
+        self._store.set_mailed(note_id, int(time.time()), to=target)
         return True
 
 

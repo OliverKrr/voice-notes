@@ -208,10 +208,11 @@ def _note(
     )
     via = f" {VIA[n.sent_via]}" if n.sent_via in VIA else ""
     sent = ""
+    mailed = "Mailed to you (private)" if n.mailed_to == "private" else "Mailed to work"
     if n.mailed_at:
-        sent += f'<p class="status">Mailed to work {escape(when(n.mailed_at))}{via}</p>'
+        sent += f'<p class="status">{mailed} {escape(when(n.mailed_at))}{via}</p>'
     if n.mail_error:
-        sent += f'<p class="error">Mail to work failed: {escape(n.mail_error)}</p>'
+        sent += f'<p class="error">Mail failed: {escape(n.mail_error)}</p>'
     if n.filed_at:
         sent += (
             f'<p class="status">Filed to the {escape(n.filed_to)} inbox '

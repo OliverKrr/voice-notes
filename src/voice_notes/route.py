@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 WORK = "work"
+PRIVATE = "private"
 # Words that may come before the keyword without changing what the note is about.
 FILLER = (
     "das ist ist was für fuer die den der das an in zum zur eine ein notiz session nachricht "

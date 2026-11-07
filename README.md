@@ -36,6 +36,9 @@ any target, and the page shows where a note went or why it failed.
 
 - **Work mail** (`NOTES_SMTP_HOST` and `NOTES_WORK_MAIL_TO` set): the transcript in the body,
   the audio attached.
+- **Private mail** (`NOTES_SMTP_HOST` and `NOTES_PRIVATE_MAIL_TO` set): the same mail to one's own
+  address, addressed by `NOTES_PRIVATE_KEYWORDS` ("Privat: ..."); tried after work, before the
+  inboxes.
 - **Space inboxes** (`NOTES_INBOX_DIR` and `NOTES_INBOXES` set): a Markdown file
   `<YYYY-MM-DD-HHMM>-<id>.md` (frontmatter with id, time, duration; the transcript) in
   `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
@@ -85,6 +88,8 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_SMTP_PASSWORD` | empty | |
 | `NOTES_WORK_MAIL_TO` | empty | Recipient of work notes; empty turns work mail off |
 | `NOTES_WORK_KEYWORDS` | `arbeit,work` | Words that mark a note as work when it starts with one |
+| `NOTES_PRIVATE_MAIL_TO` | empty | Recipient of private notes; empty turns private mail off |
+| `NOTES_PRIVATE_KEYWORDS` | `privat,private` | Words that mark a note as private |
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |

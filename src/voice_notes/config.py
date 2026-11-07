@@ -34,6 +34,9 @@ class Config:
     # Where notes that start with a work keyword go, and the keywords (comma separated).
     work_mail_to: str = ""
     work_keywords: tuple[str, ...] = ("arbeit", "work")
+    # Notes for oneself: same SMTP account, another recipient. Empty recipient: no private mail.
+    private_mail_to: str = ""
+    private_keywords: tuple[str, ...] = ("privat", "private")
     # Claude spaces' inboxes, mounted at <inbox_dir>/<space>, and the keywords addressing each.
     inbox_dir: Path | None = None
     inboxes: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -47,6 +50,10 @@ class Config:
     @property
     def can_mail(self) -> bool:
         return bool(self.smtp_host and self.work_mail_to)
+
+    @property
+    def can_mail_private(self) -> bool:
+        return bool(self.smtp_host and self.private_mail_to)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -74,6 +81,12 @@ class Config:
             work_keywords=tuple(
                 k.strip().lower()
                 for k in env.get("NOTES_WORK_KEYWORDS", "arbeit,work").split(",")
+                if k.strip()
+            ),
+            private_mail_to=env.get("NOTES_PRIVATE_MAIL_TO", ""),
+            private_keywords=tuple(
+                k.strip().lower()
+                for k in env.get("NOTES_PRIVATE_KEYWORDS", "privat,private").split(",")
                 if k.strip()
             ),
             inbox_dir=Path(env["NOTES_INBOX_DIR"]) if env.get("NOTES_INBOX_DIR") else None,

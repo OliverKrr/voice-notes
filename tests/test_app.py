@@ -381,7 +381,7 @@ def test_mail_failure_is_shown(route_env):
     client.post("/notes/bad/send", data={"target": "work"}, headers=PROXY)
     note = store.get("bad")
     assert note.mailed_at == 0 and "535" in note.mail_error
-    assert "Mail to work failed: 535" in client.get("/", headers=PROXY).text
+    assert "Mail failed: 535" in client.get("/", headers=PROXY).text
 
 
 def test_no_targets_without_config(env):
@@ -620,3 +620,67 @@ def test_old_sent_notes_move_to_the_archive(tmp_path):
     assert (o1.archived_at, o1.category) == (1_700_000_000, "inbox:coach")
     assert not store.audio_path("o1").exists()
     assert o2.archived_at == 0 and store.audio_path("o2").exists()
+
+
+# ---- private mail ----
+
+
+def test_private_keyword_mails_to_the_private_address(tmp_path):
+    cfg = make_config(
+        tmp_path,
+        smtp_host="smtp.test",
+        work_mail_to="w@example.test",
+        private_mail_to="me@example.test",
+    )
+    store = Store(tmp_path)
+    got = []
+    worker = Worker(
+        cfg,
+        store,
+        fn=lambda *a: "Privat: Geschenk für Mama besorgen",
+        send=lambda c, note, _a: got.append((c.work_mail_to, c.work_keywords, note.id)),
+    )
+    worker.start = lambda: None
+    worker.enqueue = worker.process
+    client = TestClient(create_app(cfg, store, worker))
+    put(client, "p1", 0, 1, b"OggS")
+    assert got == [("me@example.test", ("privat", "private"), "p1")]
+    note = store.get("p1")
+    assert note.mailed_to == "private" and note.category == "private" and note.archived_at > 0
+    assert "Mailed to you (private)" in client.get("/archive", headers=PROXY).text
+    assert cfg.work_mail_to == "w@example.test"  # the shared config is untouched
+
+
+def test_private_is_a_jev_target_only_with_a_recipient(tmp_path):
+    from voice_notes import jev
+
+    with_private = Worker(make_config(tmp_path, smtp_host="s", private_mail_to="me@x.test"), None)
+    without = Worker(make_config(tmp_path, smtp_host="s"), None)
+    assert [r.target for r in with_private.routes()] == ["private"]
+    assert without.routes() == ()
+    assert "private" in jev.criteria(with_private.routes())
+    assert "private" in jev.criteria(without.routes())  # still a category, shadow only
+
+
+def test_jev_sends_private_when_sure(tmp_path):
+    from voice_notes.jev import Suggestion
+
+    cfg = make_config(
+        tmp_path,
+        smtp_host="smtp.test",
+        private_mail_to="me@example.test",
+        jev_key="k",
+        jev_send_min=0.85,
+    )
+    store = Store(tmp_path)
+    got = []
+    worker = Worker(
+        cfg,
+        store,
+        fn=lambda *a: "Geschenk für Mama besorgen",
+        send=lambda c, note, _a: got.append(c.work_mail_to),
+        ask=lambda *a: Suggestion("private", 0.95),
+    )
+    store.put_part("p2", 0, 1, 0, 1, b"OggS")
+    worker.process("p2")
+    assert got == ["me@example.test"] and store.get("p2").sent_via == "jev"

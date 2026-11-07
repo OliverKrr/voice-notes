@@ -13,7 +13,7 @@ from . import route
 from .config import Config
 
 NOTE = "note"
-# Targets Jev may suggest that nothing can send to yet; they show what is missing.
+# Targets Jev may suggest that may have no sender (private only with a recipient configured).
 SHADOW_ONLY = {
     "private": "A private mail to myself: personal errands, family, things to read later",
     "calendar": "A calendar event: an appointment, a meeting or a date to remember at a time",
@@ -37,7 +37,9 @@ def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
     """Jev's options, keyed by target. A space is described by the keywords that address it."""
     out = {NOTE: "Just keep the note; it needs no sending"}
     for r in routes:
-        if r.target == route.WORK:
+        if r.target == route.PRIVATE:
+            out[r.target] = SHADOW_ONLY["private"]
+        elif r.target == route.WORK:
             out[r.target] = (
                 "A mail to my work account: anything about my job, colleagues, customers"
             )
@@ -45,7 +47,7 @@ def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
             space = r.target.removeprefix("inbox:")
             about = ", ".join(r.keywords) or space
             out[r.target] = f"The inbox of the '{space}' Claude workspace, about: {about}"
-    return out | SHADOW_ONLY
+    return out | {k: v for k, v in SHADOW_ONLY.items() if k not in out}
 
 
 def _qid(target: str) -> str:

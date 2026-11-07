@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS notes (
     jev_error TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT '',
     archived_at INTEGER NOT NULL DEFAULT 0,
-    sent_via TEXT NOT NULL DEFAULT ''
+    sent_via TEXT NOT NULL DEFAULT '',
+    mailed_to TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -61,6 +62,7 @@ ADDED_COLUMNS = {
     "category": "TEXT NOT NULL DEFAULT ''",  # archive
     "archived_at": "INTEGER NOT NULL DEFAULT 0",
     "sent_via": "TEXT NOT NULL DEFAULT ''",
+    "mailed_to": "TEXT NOT NULL DEFAULT ''",  # private mail
 }
 
 # receiving -> stored -> done | failed; stored and failed go back to stored on a retry.
@@ -100,6 +102,8 @@ class Note:
     archived_at: int = 0
     # What sent it on: "keyword", "jev" or "page".
     sent_via: str = ""
+    # Where the last mail went: "work" ('' on rows from before) or "private".
+    mailed_to: str = ""
 
 
 @dataclass
@@ -259,14 +263,15 @@ class Store:
             )
             self._db.commit()
 
-    def set_mailed(self, note_id: str, at: int, error: str = "") -> None:
+    def set_mailed(self, note_id: str, at: int, error: str = "", to: str = "work") -> None:
         """Record a mail attempt: `at` on success, the error (and the old time) on failure."""
         with self._lock:
             if error:
                 self._db.execute("UPDATE notes SET mail_error = ? WHERE id = ?", (error, note_id))
             else:
                 self._db.execute(
-                    "UPDATE notes SET mailed_at = ?, mail_error = '' WHERE id = ?", (at, note_id)
+                    "UPDATE notes SET mailed_at = ?, mailed_to = ?, mail_error = '' WHERE id = ?",
+                    (at, to, note_id),
                 )
             self._db.commit()
 
