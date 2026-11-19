@@ -29,3 +29,8 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.uv]
+# Resolve only releases at least 3 days old (supply-chain cooldown, matches the
+# workspace policy: Watchtower, npm min-release-age, Dependabot).
+exclude-newer = "3 days"
