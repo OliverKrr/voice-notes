@@ -1,8 +1,57 @@
 # voice-notes
 
-Receives voice notes from the Voice Notes watch app (garmin-connectiq), transcribes them with
-Whisper through an OpenAI-compatible API (Scaleway by default) and lists them on a web page with
-the audio, an editable transcript, and share buttons for the phone's share sheet.
+Receives voice notes from the [Voice Notes watch app](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)
+for Garmin watches, transcribes them with Whisper through an OpenAI-compatible API (Scaleway by
+default) and lists them on a web page with the audio, an editable transcript, and share buttons
+for the phone's share sheet. Optionally it routes each note on by its first words: to a mail
+address, Google Calendar or Tasks, or a folder an agent reads as its inbox.
+
+## Run your own
+
+You need a host that runs Docker and is reachable over HTTPS from the phone (a Raspberry Pi or
+any small VPS works), an API key for an OpenAI-compatible Whisper endpoint, and a reverse proxy
+that authenticates you for the web page.
+
+1. Build and start the service; it keeps everything in `/data`:
+
+   ```sh
+   docker build -t voice-notes .
+   docker run -d --name voice-notes --restart unless-stopped -p 127.0.0.1:8080:8080 \
+     -v voice-notes-data:/data \
+     -e NOTES_UPLOAD_TOKEN="$(openssl rand -hex 32)" \
+     -e NOTES_PROXY_SECRET="$(openssl rand -hex 32)" \
+     -e NOTES_STT_KEY=<your key> \
+     voice-notes
+   ```
+
+   Keep both generated values: the watch needs the token, the proxy needs the secret.
+2. Put a proxy in front. `/api/` and `/static/` pass straight through (the API checks the bearer
+   token itself); everything else needs your login and gets the proxy header. With Caddy:
+
+   ```caddyfile
+   notes.example.com {
+       @open path /api/* /static/*
+       handle @open {
+           reverse_proxy 127.0.0.1:8080
+       }
+       handle {
+           basic_auth {
+               you <hash from `caddy hash-password`>
+           }
+           reverse_proxy 127.0.0.1:8080 {
+               header_up X-Notes-Proxy-Secret <NOTES_PROXY_SECRET>
+           }
+       }
+   }
+   ```
+
+3. Install the [watch app](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)
+   and set, in its settings in the Connect IQ phone app, the Upload URL
+   `https://notes.example.com/api/notes` and the Upload token.
+4. Record a note on the watch; it shows up on `https://notes.example.com/` once transcribed.
+
+Mail, calendar and inbox routing are off until their variables are set (see
+[Configuration](#configuration)).
 
 ## API
 

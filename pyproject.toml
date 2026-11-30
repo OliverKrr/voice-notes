@@ -2,6 +2,7 @@
 name = "voice-notes"
 version = "0.1.0"
 description = "Receives voice notes from a Garmin watch, transcribes them and shows them on a web page"
+license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.115",
