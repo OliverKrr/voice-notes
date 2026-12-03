@@ -1,7 +1,7 @@
 # voice-notes
 
 Receives voice notes from the [Voice Notes watch app](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)
-for Garmin watches, transcribes them with Whisper through an OpenAI-compatible API (Scaleway by
+for Garmin watches ([Connect IQ Store](https://apps.garmin.com/apps/e931390f-b18c-4461-b535-8c3c7205a479)), transcribes them with Whisper through an OpenAI-compatible API (Scaleway by
 default) and lists them on a web page with the audio, an editable transcript, and share buttons
 for the phone's share sheet. Optionally it routes each note on by its first words: to a mail
 address, Google Calendar or Tasks, or a folder an agent reads as its inbox.
@@ -45,8 +45,8 @@ that authenticates you for the web page.
    }
    ```
 
-3. Install the [watch app](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)
-   and set, in its settings in the Connect IQ phone app, the Upload URL
+3. Install the [Voice Notes watch app from the Connect IQ Store](https://apps.garmin.com/apps/e931390f-b18c-4461-b535-8c3c7205a479)
+   ([source](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)) and set, in its settings in the Connect IQ phone app, the Upload URL
    `https://notes.example.com/api/notes` and the Upload token.
 4. Record a note on the watch; it shows up on `https://notes.example.com/` once transcribed.
 
