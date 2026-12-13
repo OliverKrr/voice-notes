@@ -6,6 +6,7 @@ under a path prefix. Its links are root-absolute; the proxy moves them onto the 
 
 import hmac
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,9 @@ from . import pages
 from .config import Config
 from .store import FORMATS, NOTE_ID, Store, StoreError
 from .transcribe import Worker
+
+# A space name a watch may address a note to (?target=coach), as NOTES_INBOXES spells them.
+TARGET = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
 def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = None) -> FastAPI:
@@ -95,13 +99,26 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     # ---- watch API ----
 
     async def receive_part(
-        note_id: str, n: int, request: Request, total: int, recorded: int, duration: int, fmt: str
+        note_id: str,
+        n: int,
+        request: Request,
+        total: int,
+        recorded: int,
+        duration: int,
+        fmt: str,
+        target: str = "",
     ) -> JSONResponse:
         body = await request.body()
         try:
             res = store.put_part(note_id, n, total, recorded, duration, body, fmt)
         except StoreError as e:
             raise HTTPException(400, str(e)) from e
+        # A watch app that knows where the note goes ("talk to coach") says so up front; the
+        # worker files it there instead of waiting for a spoken keyword (Worker.process).
+        if TARGET.fullmatch(target):
+            note = store.get(note_id)
+            if note is not None and not note.category:
+                store.set_category(note_id, f"inbox:{target}")
         if res.joined:
             worker.enqueue(note_id)
         logging.info("note %s part %d/%d (%d B)", note_id, n + 1, total, len(body))
@@ -118,8 +135,9 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         recorded: int = 0,
         duration: int = 0,
         fmt: str = "ogg",
+        target: str = "",
     ) -> JSONResponse:
-        return await receive_part(note_id, n, request, total, recorded, duration, fmt)
+        return await receive_part(note_id, n, request, total, recorded, duration, fmt, target)
 
     @app.get("/api/notes", dependencies=[Depends(require_token)])
     def list_notes(since: int = 0) -> list[dict]:

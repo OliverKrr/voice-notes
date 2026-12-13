@@ -88,6 +88,11 @@ class Worker:
         if note.mailed_at or note.filed_at or note.created_at or note.archived_at:
             return
         routes = self.routes()
+        # Addressed by the watch app at upload (or picked on the page before the transcript
+        # came back): that inbox wins over keywords.
+        if note.category.startswith("inbox:") and note.category in {r.target for r in routes}:
+            self.send(note_id, note.category, "watch")
+            return
         hit = route.match(text, routes)
         if hit:
             self.send(note_id, hit[0].target, "keyword")

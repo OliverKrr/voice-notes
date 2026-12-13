@@ -62,6 +62,7 @@ Every `/api` call needs `Authorization: Bearer <NOTES_UPLOAD_TOKEN>`.
   parts 0..N-1 in any order. Each call is idempotent; the answer is
   `{"id", "received", "total", "complete"}`. When the last part arrives the note is joined and
   queued for transcription. A note with one part is a single call.
+  Optional `&target=<space>` addresses the note to a space inbox (see below).
 - `GET /api/notes?since=<unix s>`: complete notes, newest first, with transcript and status.
 
 ## Web page
@@ -103,6 +104,10 @@ any target, and the page shows where a note went or why it failed.
   `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
   mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
   user, whose sessions read and delete the files.
+- **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
+  hand-over sends `target=coach`) files the note into that space's inbox right after
+  transcription, without a spoken keyword. The target must be a mounted inbox; anything else is
+  ignored and the keywords decide as usual. It is shown as sent "from the watch".
 
 **Jev** (`NOTES_JEV_KEY` set): after each transcription the worker asks TypeSafe's Jev
 (`src/voice_notes/jev.py`) one `choice` question: just a note, one of the targets above, or a
@@ -116,7 +121,7 @@ the note done.
 its audio is deleted; the transcript stays for good. "Archive" on the front page does the same by
 hand. The archive filters by category, and a note's category can be changed on either page.
 `GET /api/notes` lists front-page and archived notes alike, with `category`, `archived_at`,
-`sent_via` ("keyword", "jev", "page"), `jev_target` and `jev_confidence`.
+`sent_via` ("keyword", "jev", "page", "watch"), `jev_target` and `jev_confidence`.
 
 ## Install on the phone
 

@@ -178,7 +178,7 @@ def _duration(s: int) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-VIA = {"keyword": "by keyword", "jev": "by Jev", "page": "from the page"}
+VIA = {"keyword": "by keyword", "jev": "by Jev", "page": "from the page", "watch": "from the watch"}
 
 
 def _options(choices: list[tuple[str, str]], selected: str = "") -> str:

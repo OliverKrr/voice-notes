@@ -350,6 +350,33 @@ def test_coaching_note_is_filed_to_the_inbox(route_env):
     assert "Filed to the coach inbox" in client.get("/archive", headers=PROXY).text
 
 
+def test_watch_addressed_note_is_filed_without_keyword(route_env):
+    client, store, sent, inboxes = route_env
+    r = client.post(
+        "/api/notes/a1/parts/0",
+        params={"total": 1, "recorded": 1_760_000_000, "duration": 42, "target": "coach"},
+        content=b"PRIV",
+        headers=TOKEN,
+    )
+    assert r.json()["complete"] is True
+    files = list((inboxes / "coach").iterdir())
+    assert sent == [] and len(files) == 1 and files[0].read_text().endswith("Beine schwer\n")
+    note = store.get("a1")
+    assert note.filed_to == "coach" and note.sent_via == "watch"
+
+
+@pytest.mark.parametrize("target", ["usa-2026", "Coach", "../x", "nope"])
+def test_watch_target_must_be_a_mounted_inbox(route_env, target):
+    client, store, sent, inboxes = route_env
+    client.post(
+        "/api/notes/b1/parts/0",
+        params={"total": 1, "recorded": 1_760_000_000, "duration": 42, "target": target},
+        content=b"PRIV",
+        headers=TOKEN,
+    )
+    assert store.get("b1").filed_at == 0 and list((inboxes / "coach").iterdir()) == []
+
+
 def test_unmounted_inbox_is_no_target(route_env):
     client, store, _, inboxes = route_env
     put(client, "u1", 0, 1, b"USA")
