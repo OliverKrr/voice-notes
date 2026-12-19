@@ -8,6 +8,8 @@ default) and lists them on a web page with the audio, an editable transcript, an
 for the phone's share sheet. Optionally it routes each note on by its first words: to a mail
 address, Google Calendar or Tasks, or a folder an agent reads as its inbox.
 
+<img src="docs/screenshots/notes-page.png" width="360" alt="The notes page on a phone: two notes with audio, transcript, the calendar entry one created, the routing suggestion and the Send selector">
+
 ## Run your own
 
 You need a host that runs Docker and is reachable over HTTPS from the phone (a Raspberry Pi or
