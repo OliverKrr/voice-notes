@@ -5,11 +5,11 @@ description = "Receives voice notes from a Garmin watch, transcribes them and sh
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.115",
-    "httpx>=0.28",
-    "python-multipart>=0.0.20",
+    "fastapi>=0.168.1",
+    "httpx>=0.29.0",
+    "python-multipart>=0.0.34",
     "tzdata>=2025.2",
-    "uvicorn>=0.34",
+    "uvicorn>=0.57.0",
 ]
 
 [project.scripts]
@@ -18,7 +18,7 @@ voice-notes = "voice_notes.main:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "ruff>=0.7",
+    "ruff>=0.17.7",
 ]
 
 [build-system]
