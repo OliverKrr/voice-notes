@@ -1,5 +1,7 @@
 # voice-notes
 
+[![ci](https://github.com/OliverKrr/voice-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/OliverKrr/voice-notes/actions/workflows/ci.yml)
+
 Receives voice notes from the [Voice Notes watch app](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/voice-notes)
 for Garmin watches ([Connect IQ Store](https://apps.garmin.com/apps/e931390f-b18c-4461-b535-8c3c7205a479)), transcribes them with Whisper through an OpenAI-compatible API (Scaleway by
 default) and lists them on a web page with the audio, an editable transcript, and share buttons
@@ -169,9 +171,13 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_JEV_MODEL` | `jev-latest` | |
 | `NOTES_JEV_SEND_MIN` | `0` | Jev sends a note no keyword addressed at this confidence or above; 0 never |
 
-## Develop
+## Development
 
 ```sh
 just ci     # ruff + pytest
 just dev    # serve on :8080 with throwaway secrets, data in .data/
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
