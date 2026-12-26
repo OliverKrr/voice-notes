@@ -788,7 +788,7 @@ def test_calendar_note_without_a_time_stays_on_the_front_page(tmp_path):
     put(client, "g2", 0, 1, b"OggS")
     note = store.get("g2")
     assert g.events == [] and note.archived_at == 0 and note.create_error == "no time found"
-    assert "Adding to Google failed: no time found" in client.get("/", headers=PROXY).text
+    assert "Adding it failed: no time found" in client.get("/", headers=PROXY).text
 
 
 def test_jev_creates_a_task_when_sure(tmp_path):

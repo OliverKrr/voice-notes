@@ -16,6 +16,7 @@ from .extract import Event, Task
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/{cal}/events"
+GMAIL_URL = "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media"
 TASKS_URL = "https://tasks.googleapis.com/tasks/v1/lists/{tasklist}/tasks"
 
 
@@ -59,6 +60,16 @@ class Google:
         )
         r.raise_for_status()
         return r.json()
+
+    def send_mail(self, message: bytes) -> None:
+        """Send a finished RFC 822 message from the account's own Gmail."""
+        r = httpx.post(
+            GMAIL_URL,
+            headers={"Authorization": f"Bearer {self.token()}", "Content-Type": "message/rfc822"},
+            content=message,
+            timeout=60,
+        )
+        r.raise_for_status()
 
     def add_event(self, ev: Event, description: str) -> Created:
         tz = self._cfg.timezone

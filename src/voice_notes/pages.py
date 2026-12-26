@@ -4,6 +4,7 @@ from collections.abc import Callable
 from html import escape
 from urllib.parse import quote
 
+from .config import Config
 from .store import DONE, FAILED, Note
 
 STYLE = """
@@ -34,6 +35,9 @@ button.danger { color:var(--danger); border-color:var(--danger); }
 .recorder { display:flex; align-items:center; gap:12px; }
 button.big { font-size:1.1rem; padding:10px 22px; }
 button:disabled { opacity:.5; }
+h2 { font-size:1.1rem; margin:24px 0 8px; }
+input { width:100%; font:inherit; padding:8px; border-radius:8px;
+  border:1px solid var(--muted); background:var(--bg); color:var(--fg); }
 code { word-break: break-all; background:var(--card); padding:2px 4px; border-radius:4px; }
 .chip { display:inline-block; padding:2px 10px; border-radius:999px; border:1px solid var(--muted);
   color:var(--fg); text-decoration:none; font-size:.9rem; margin:0 6px 6px 0; }
@@ -123,6 +127,12 @@ if (document.querySelector('.status-pending')) {
 """
 
 SHARE_JS = """
+document.querySelectorAll('button[data-copy]').forEach(function (b) {
+  b.addEventListener('click', async function () {
+    await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
+    b.textContent = 'Copied';
+  });
+});
 document.querySelectorAll('button[data-share]').forEach(function (b) {
   if (!navigator.share) { b.hidden = true; return; }
   b.addEventListener('click', async function () {
@@ -147,6 +157,8 @@ def label(target: str) -> str:
         return "Work mail"
     if target.startswith("inbox:"):
         return f"Inbox: {target.removeprefix('inbox:')}"
+    if target.startswith("hook:"):
+        return target.removeprefix("hook:").capitalize()
     names = {
         "note": "Just a note",
         "private": "Private mail",
@@ -225,7 +237,8 @@ def _note(
             f"{escape(when(n.filed_at))}{via}</p>"
         )
     if n.created_at:
-        where = "calendar" if n.created_kind == "calendar" else "tasks"
+        kinds = {"calendar": "calendar", "task": "tasks"}
+        where = escape(kinds.get(n.created_kind, n.created_kind.removeprefix("hook:")))
         what = escape(" ".join(x for x in (n.created_when, n.created_title) if x))
         link = (
             f' <a href="{escape(n.created_link)}" target="_blank" rel="noopener">open</a>'
@@ -234,7 +247,7 @@ def _note(
         )
         sent += f'<p class="status">Added to {where}: {what}{via}{link}</p>'
     if n.create_error:
-        sent += f'<p class="error">Adding to Google failed: {escape(n.create_error)}</p>'
+        sent += f'<p class="error">Adding it failed: {escape(n.create_error)}</p>'
     if archived:
         sent += f'<p class="status">Archived {escape(when(n.archived_at))}; audio deleted</p>'
 
@@ -293,7 +306,7 @@ def _header(title: str, archived: int | None) -> str:
     )
     return (
         f'<header><h1>{escape(title)}</h1><nav class="links">{links}'
-        '<a href="/settings">Watch setup</a></nav></header>'
+        '<a href="/settings">Settings</a></nav></header>'
     )
 
 
@@ -339,12 +352,68 @@ def archive(
     return _page("Archive", body, static_url)
 
 
-def settings(upload_url: str, token: str, static_url: str = "") -> str:
+def _field(name: str, text: str, value: str, kind: str = "text") -> str:
+    return (
+        f'<p><label>{escape(text)}<br><input type="{kind}" name="{name}" '
+        f'value="{escape(value)}"></label></p>'
+    )
+
+
+UNLINKED = (
+    "Unlinked here. To withdraw the access at Google too, remove it on "
+    "myaccount.google.com/connections."
+)
+
+
+def _google(cfg: Config) -> str:
+    if cfg.google_linked:
+        allowed = {
+            "calendar": cfg.can_calendar,
+            "tasks": cfg.can_tasks,
+            "sending mail": cfg.can_gmail,
+        }
+        state = f"<p>Linked: {', '.join(k for k, on in allowed.items() if on)}.</p>"
+        off = (
+            "<form method='post' action='/google/disconnect' onsubmit=\"return confirm('Unlink "
+            "Google?')\"><button class='danger'>Unlink</button></form>"
+        )
+    else:
+        state = "<p>Not linked. Notes cannot become calendar entries, tasks or mails yet.</p>"
+        off = ""
+    link = (
+        '<form method="post" action="/google/connect"><button>'
+        f"{'Link again' if cfg.google_linked else 'Link Google account'}</button></form>"
+        if cfg.can_link_google
+        else ""
+    )
+    return f'<h2>Google account</h2>{state}<div class="row">{link}{off}</div>'
+
+
+def settings(cfg: Config, message: str = "", error: str = "") -> str:
+    who = f"<p>Signed in as {escape(cfg.user_email)}.</p>" if cfg.user_email else ""
+    said = f'<p class="status">{escape(message)}</p>' if message else ""
+    said += f'<p class="error">{escape(error)}</p>' if error else ""
+    fields = (
+        _field("work_mail_to", "Work mail address", cfg.work_mail_to, "email")
+        + _field("private_mail_to", "Private mail address", cfg.private_mail_to, "email")
+        + _field("work_keywords", "Words for work mail", ", ".join(cfg.work_keywords))
+        + _field("private_keywords", "Words for private mail", ", ".join(cfg.private_keywords))
+        + _field("calendar_keywords", "Words for the calendar", ", ".join(cfg.calendar_keywords))
+        + _field("task_keywords", "Words for tasks", ", ".join(cfg.task_keywords))
+    )
     body = f"""
-<header><h1>Watch setup</h1><a href="/">Notes</a></header>
+<header><h1>Settings</h1><a href="/">Notes</a></header>
+{who}{said}
+<h2>Watch</h2>
 <p>In the Connect IQ app on the phone, open Voice Notes → Settings and enter:</p>
-<p>Upload URL<br><code>{escape(upload_url)}</code></p>
-<p>Upload token<br><code>{escape(token)}</code></p>
+<p>Upload URL <button type="button" data-copy="url">Copy</button><br>
+<code id="url">{escape(cfg.public_upload_url)}</code></p>
+<p>Upload token <button type="button" data-copy="token">Copy</button><br>
+<code id="token">{escape(cfg.upload_token)}</code></p>
 <p>The token uploads notes and reads them through <code>/api/notes</code>,
-so keep it private.</p>"""
-    return _page("Watch setup", body, static_url)
+so keep it private.</p>
+{_google(cfg)}
+<h2>Sending notes on</h2>
+<p>A note that starts with one of the words goes there by itself. Separate words with commas.</p>
+<form class="settings" method="post" action="/settings">{fields}<button>Save</button></form>"""
+    return _page("Settings", body, cfg.public_static_url)

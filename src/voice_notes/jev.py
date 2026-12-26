@@ -44,6 +44,9 @@ def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
             out[r.target] = (
                 "A mail to my work account: anything about my job, colleagues, customers"
             )
+        elif r.target.startswith(route.HOOK):
+            name = r.target.removeprefix(route.HOOK)
+            out[r.target] = f"An entry for '{name}', about: {', '.join(r.keywords) or name}"
         else:
             space = r.target.removeprefix("inbox:")
             about = ", ".join(r.keywords) or space

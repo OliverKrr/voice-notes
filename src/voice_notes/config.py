@@ -3,6 +3,14 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .hooks import Hook
+
+CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events"
+TASKS_SCOPE = "https://www.googleapis.com/auth/tasks"
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 
 
 @dataclass(frozen=True)
@@ -57,32 +65,71 @@ class Config:
     jev_model: str = "jev-latest"
     # Jev sends a note no keyword addressed when at least this sure (0..1); 0 never.
     jev_send_min: float = 0.0
+    # Several people: the proxy names the signed-in one in this header. Empty: a single user.
+    user_header: str = ""
+    # Whose the personal values above are (recipients, SMTP, Google token) and the notes of a
+    # former single-user install.
+    owner_email: str = ""
+    # Whose notes may be filed into the space inboxes.
+    inbox_users: tuple[str, ...] = ()
+    # The person this config is for; set per tenant.
+    user_email: str = ""
+    # What the linked Google account allows.
+    google_scopes: tuple[str, ...] = (CALENDAR_SCOPE, TASKS_SCOPE)
+    # OAuth web client people link their own Google account with, from the settings page.
+    google_web_client_id: str = ""
+    google_web_client_secret: str = ""
+    google_redirect_uri: str = ""
+    # Other services a note can be handed to, by name.
+    hooks: dict[str, "Hook"] = field(default_factory=dict)
+
+    @property
+    def google_linked(self) -> bool:
+        return bool(
+            self.google_client_id and self.google_client_secret and self.google_refresh_token
+        )
+
+    @property
+    def can_link_google(self) -> bool:
+        return bool(
+            self.google_web_client_id and self.google_web_client_secret and self.google_redirect_uri
+        )
+
+    @property
+    def can_gmail(self) -> bool:
+        return self.google_linked and GMAIL_SCOPE in self.google_scopes
+
+    @property
+    def can_send_mail(self) -> bool:
+        return bool(self.smtp_host) or self.can_gmail
 
     @property
     def can_mail(self) -> bool:
-        return bool(self.smtp_host and self.work_mail_to)
+        return bool(self.can_send_mail and self.work_mail_to)
 
     @property
     def can_mail_private(self) -> bool:
-        return bool(self.smtp_host and self.private_mail_to)
+        return bool(self.can_send_mail and self.private_mail_to)
 
     @property
-    def can_google(self) -> bool:
-        return bool(
-            self.google_client_id
-            and self.google_client_secret
-            and self.google_refresh_token
-            and self.stt_key
-        )
+    def can_calendar(self) -> bool:
+        return bool(self.google_linked and self.stt_key and CALENDAR_SCOPE in self.google_scopes)
+
+    @property
+    def can_tasks(self) -> bool:
+        return bool(self.google_linked and self.stt_key and TASKS_SCOPE in self.google_scopes)
 
     @classmethod
     def from_env(cls) -> "Config":
+        from .hooks import parse as parse_hooks
         from .route import parse_inboxes
 
         env = os.environ
+        header = env.get("NOTES_USER_HEADER", "").strip()
+        owner = env.get("NOTES_OWNER_EMAIL", "").strip().lower()
         return cls(
             data_dir=Path(env.get("NOTES_DATA_DIR", "/data")),
-            upload_token=env["NOTES_UPLOAD_TOKEN"],
+            upload_token=env.get("NOTES_UPLOAD_TOKEN", "") if header else env["NOTES_UPLOAD_TOKEN"],
             proxy_secret=env["NOTES_PROXY_SECRET"],
             proxy_header=env.get("NOTES_PROXY_HEADER", "X-Notes-Proxy-Secret"),
             public_upload_url=env.get("NOTES_PUBLIC_UPLOAD_URL", ""),
@@ -98,24 +145,16 @@ class Config:
             smtp_user=env.get("NOTES_SMTP_USER", ""),
             smtp_password=env.get("NOTES_SMTP_PASSWORD", ""),
             work_mail_to=env.get("NOTES_WORK_MAIL_TO", ""),
-            work_keywords=tuple(
-                k.strip().lower()
-                for k in env.get("NOTES_WORK_KEYWORDS", "arbeit,work").split(",")
-                if k.strip()
-            ),
+            work_keywords=words(env.get("NOTES_WORK_KEYWORDS", "arbeit,work")),
             private_mail_to=env.get("NOTES_PRIVATE_MAIL_TO", ""),
-            private_keywords=tuple(
-                k.strip().lower()
-                for k in env.get("NOTES_PRIVATE_KEYWORDS", "privat,private").split(",")
-                if k.strip()
-            ),
+            private_keywords=words(env.get("NOTES_PRIVATE_KEYWORDS", "privat,private")),
             google_client_id=env.get("NOTES_GOOGLE_CLIENT_ID", ""),
             google_client_secret=env.get("NOTES_GOOGLE_CLIENT_SECRET", ""),
             google_refresh_token=env.get("NOTES_GOOGLE_REFRESH_TOKEN", ""),
             google_calendar_id=env.get("NOTES_GOOGLE_CALENDAR_ID", "") or "primary",
             google_tasklist=env.get("NOTES_GOOGLE_TASKLIST", "") or "@default",
-            calendar_keywords=_words(env.get("NOTES_CALENDAR_KEYWORDS", "termin,kalender")),
-            task_keywords=_words(env.get("NOTES_TASK_KEYWORDS", "aufgabe,todo,to-do")),
+            calendar_keywords=words(env.get("NOTES_CALENDAR_KEYWORDS", "termin,kalender")),
+            task_keywords=words(env.get("NOTES_TASK_KEYWORDS", "aufgabe,todo,to-do")),
             extract_model=env.get("NOTES_EXTRACT_MODEL", "")
             or "mistral-small-3.2-24b-instruct-2506",
             inbox_dir=Path(env["NOTES_INBOX_DIR"]) if env.get("NOTES_INBOX_DIR") else None,
@@ -124,8 +163,15 @@ class Config:
             jev_key=env.get("NOTES_JEV_KEY", ""),
             jev_model=env.get("NOTES_JEV_MODEL", "jev-latest"),
             jev_send_min=float(env.get("NOTES_JEV_SEND_MIN", "0") or 0),
+            user_header=header,
+            owner_email=owner,
+            inbox_users=words(env.get("NOTES_INBOX_USERS", "") or owner),
+            google_web_client_id=env.get("NOTES_GOOGLE_WEB_CLIENT_ID", ""),
+            google_web_client_secret=env.get("NOTES_GOOGLE_WEB_CLIENT_SECRET", ""),
+            google_redirect_uri=env.get("NOTES_GOOGLE_REDIRECT_URI", ""),
+            hooks=parse_hooks(env.get("NOTES_HOOKS", ""), dict(env)),
         )
 
 
-def _words(spec: str) -> tuple[str, ...]:
+def words(spec: str) -> tuple[str, ...]:
     return tuple(k.strip().lower() for k in spec.split(",") if k.strip())

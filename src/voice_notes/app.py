@@ -10,45 +10,66 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
-from . import pages
+from . import connect, pages
 from .config import Config
 from .store import FORMATS, NOTE_ID, Store, StoreError
+from .tenants import SettingsError, Tenant, Tenants
 from .transcribe import Worker
 
 # A space name a watch may address a note to (?target=coach), as NOTES_INBOXES spells them.
 TARGET = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
-def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = None) -> FastAPI:
-    store = store or Store(cfg.data_dir)
-    worker = worker or Worker(cfg, store)
+def create_app(
+    cfg: Config,
+    store: Store | None = None,
+    worker: Worker | None = None,
+    tenants: Tenants | None = None,
+) -> FastAPI:
+    if tenants is None:
+        single = store is not None and worker is not None
+        tenants = Tenants.single(cfg, store, worker) if single else Tenants(cfg)
     tz = ZoneInfo(cfg.timezone)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        worker.start()
+        tenants.start()
         yield
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cfg = cfg
 
-    def require_token(request: Request) -> None:
+    def from_token(request: Request) -> Tenant:
+        """The person whose upload token the watch sent."""
         got = request.headers.get("authorization", "")
-        if not hmac.compare_digest(got.encode(), f"Bearer {cfg.upload_token}".encode()):
+        me = tenants.by_token(got.removeprefix("Bearer ")) if got.startswith("Bearer ") else None
+        if me is None:
             raise HTTPException(401, "bad token")
+        return me
 
-    def require_proxy(request: Request) -> None:
+    def from_proxy(request: Request) -> Tenant:
+        """The person the proxy signed in. Its secret proves the name came from the proxy."""
         got = request.headers.get(cfg.proxy_header, "")
         if not hmac.compare_digest(got.encode(), cfg.proxy_secret.encode()):
             raise HTTPException(403, "forbidden")
+        email = request.headers.get(cfg.user_header, "") if cfg.user_header else ""
+        try:
+            return tenants.get(email.strip().lower())
+        except KeyError as e:
+            raise HTTPException(403, "no signed-in user") from e
 
-    def note_or_404(note_id: str):
-        note = store.get(note_id) if NOTE_ID.match(note_id) else None
+    Watch = Annotated[Tenant, Depends(from_token)]
+    Me = Annotated[Tenant, Depends(from_proxy)]
+
+    def note_or_404(me: Tenant, note_id: str):
+        note = me.store.get(note_id) if NOTE_ID.match(note_id) else None
         if note is None:
             raise HTTPException(404, "no such note")
         return note
@@ -99,6 +120,7 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     # ---- watch API ----
 
     async def receive_part(
+        me: Tenant,
         note_id: str,
         n: int,
         request: Request,
@@ -110,24 +132,25 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     ) -> JSONResponse:
         body = await request.body()
         try:
-            res = store.put_part(note_id, n, total, recorded, duration, body, fmt)
+            res = me.store.put_part(note_id, n, total, recorded, duration, body, fmt)
         except StoreError as e:
             raise HTTPException(400, str(e)) from e
         # A watch app that knows where the note goes ("talk to coach") says so up front; the
         # worker files it there instead of waiting for a spoken keyword (Worker.process).
         if TARGET.fullmatch(target):
-            note = store.get(note_id)
+            note = me.store.get(note_id)
             if note is not None and not note.category:
-                store.set_category(note_id, f"inbox:{target}")
+                me.store.set_category(note_id, f"inbox:{target}")
         if res.joined:
-            worker.enqueue(note_id)
+            me.worker.enqueue(note_id)
         logging.info("note %s part %d/%d (%d B)", note_id, n + 1, total, len(body))
         return JSONResponse(
             {"id": note_id, "received": res.received, "total": res.total, "complete": res.complete}
         )
 
-    @app.post("/api/notes/{note_id}/parts/{n}", dependencies=[Depends(require_token)])
+    @app.post("/api/notes/{note_id}/parts/{n}")
     async def put_part(
+        me: Watch,
         note_id: str,
         n: int,
         request: Request,
@@ -137,10 +160,10 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         fmt: str = "ogg",
         target: str = "",
     ) -> JSONResponse:
-        return await receive_part(note_id, n, request, total, recorded, duration, fmt, target)
+        return await receive_part(me, note_id, n, request, total, recorded, duration, fmt, target)
 
-    @app.get("/api/notes", dependencies=[Depends(require_token)])
-    def list_notes(since: int = 0) -> list[dict]:
+    @app.get("/api/notes")
+    def list_notes(me: Watch, since: int = 0) -> list[dict]:
         return [
             {
                 "id": n.id,
@@ -160,7 +183,7 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
                 "created_link": n.created_link,
                 "create_error": n.create_error,
             }
-            for n in store.list(since)
+            for n in me.store.list(since)
         ]
 
     # ---- web page ----
@@ -168,37 +191,75 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
     def when(ts: int) -> str:
         return datetime.fromtimestamp(ts, tz).strftime("%a %d.%m.%Y %H:%M")
 
-    def choices() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        targets = [(r.target, pages.label(r.target)) for r in worker.routes()]
-        categories = [(c, pages.label(c)) for c in worker.categories()]
+    def choices(me: Tenant) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        targets = [(r.target, pages.label(r.target)) for r in me.worker.routes()]
+        categories = [(c, pages.label(c)) for c in me.worker.categories()]
         return targets, categories
 
-    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
-    def index() -> str:
-        targets, categories = choices()
-        archived = len(store.list(archived=True))
+    @app.get("/", response_class=HTMLResponse)
+    def index(me: Me) -> str:
+        targets, categories = choices(me)
+        archived = len(me.store.list(archived=True))
         return pages.index(
-            store.list(archived=False), when, cfg.public_static_url, targets, categories, archived
+            me.store.list(archived=False),
+            when,
+            cfg.public_static_url,
+            targets,
+            categories,
+            archived,
         )
 
-    @app.get("/archive", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
-    def archive_page(category: str | None = None) -> str:
-        targets, categories = choices()
+    @app.get("/archive", response_class=HTMLResponse)
+    def archive_page(me: Me, category: str | None = None) -> str:
+        targets, categories = choices(me)
         counts: dict[str, int] = {}
-        for n in store.list(archived=True):
+        for n in me.store.list(archived=True):
             counts[n.category] = counts.get(n.category, 0) + 1
-        notes = store.list(archived=True, category=category)
+        notes = me.store.list(archived=True, category=category)
         return pages.archive(
             notes, counts, category, when, cfg.public_static_url, targets, categories
         )
 
-    @app.get("/settings", response_class=HTMLResponse, dependencies=[Depends(require_proxy)])
-    def settings() -> str:
-        return pages.settings(cfg.public_upload_url, cfg.upload_token, cfg.public_static_url)
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings(me: Me, said: str = "") -> str:
+        messages = {"saved": "Saved.", "linked": "Google is linked.", "unlinked": pages.UNLINKED}
+        return pages.settings(me.cfg, messages.get(said, ""))
+
+    @app.post("/settings", response_model=None)
+    async def save_settings(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            tenants.save_settings(me, form)
+        except SettingsError as e:
+            return HTMLResponse(pages.settings(me.cfg, error=str(e)), status_code=400)
+        return RedirectResponse("/settings?said=saved", status_code=303)
+
+    @app.post("/google/connect")
+    def google_connect(me: Me) -> RedirectResponse:
+        if not me.cfg.can_link_google:
+            raise HTTPException(404, "no Google client configured")
+        return RedirectResponse(connect.start(me.cfg, me.pending), status_code=303)
+
+    @app.get("/google/callback", response_model=None)
+    def google_callback(me: Me, state: str = "", code: str = "") -> HTMLResponse | RedirectResponse:
+        # `pending` is this person's own: a link started by someone else finds no state here.
+        try:
+            token, scopes = connect.finish(me.cfg, me.pending, state, code)
+        except (connect.ConnectError, httpx.HTTPError) as e:
+            return HTMLResponse(pages.settings(me.cfg, error=str(e)), status_code=400)
+        tenants.link_google(me, token, scopes)
+        return RedirectResponse("/settings?said=linked", status_code=303)
+
+    @app.post("/google/disconnect")
+    def google_disconnect(me: Me) -> RedirectResponse:
+        # Only our copy goes: revoking at Google would end every grant of the same Google project.
+        tenants.link_google(me, "", ())
+        return RedirectResponse("/settings?said=unlinked", status_code=303)
 
     # The page's own recorder (behind the proxy's login) uploads through the same part logic.
-    @app.post("/notes/{note_id}/parts/{n}", dependencies=[Depends(require_proxy)])
+    @app.post("/notes/{note_id}/parts/{n}")
     async def put_part_from_page(
+        me: Me,
         note_id: str,
         n: int,
         request: Request,
@@ -207,59 +268,59 @@ def create_app(cfg: Config, store: Store | None = None, worker: Worker | None = 
         duration: int = 0,
         fmt: str = "webm",
     ) -> JSONResponse:
-        return await receive_part(note_id, n, request, total, recorded, duration, fmt)
+        return await receive_part(me, note_id, n, request, total, recorded, duration, fmt)
 
-    @app.get("/notes/{note_id}/audio", dependencies=[Depends(require_proxy)])
-    def audio(note_id: str) -> FileResponse:
-        note = note_or_404(note_id)
+    @app.get("/notes/{note_id}/audio")
+    def audio(me: Me, note_id: str) -> FileResponse:
+        note = note_or_404(me, note_id)
         if note.archived_at:
             raise HTTPException(404, "audio deleted when archived")
-        return FileResponse(store.audio_path(note_id), media_type=FORMATS[note.fmt])
+        return FileResponse(me.store.audio_path(note_id), media_type=FORMATS[note.fmt])
 
-    @app.post("/notes/{note_id}/transcript", dependencies=[Depends(require_proxy)])
-    def edit(note_id: str, transcript: str = Form("")) -> RedirectResponse:
-        note = note_or_404(note_id)
-        store.set_transcript(note_id, transcript.strip(), note.status, note.error)
+    @app.post("/notes/{note_id}/transcript")
+    def edit(me: Me, note_id: str, transcript: str = Form("")) -> RedirectResponse:
+        note = note_or_404(me, note_id)
+        me.store.set_transcript(note_id, transcript.strip(), note.status, note.error)
         return back(note)
 
     def back(note) -> RedirectResponse:
         page = "/archive" if note.archived_at else "/"
         return RedirectResponse(f"{page}#{note.id}", status_code=303)
 
-    @app.post("/notes/{note_id}/archive", dependencies=[Depends(require_proxy)])
-    def archive(note_id: str) -> RedirectResponse:
-        note_or_404(note_id)
-        store.archive(note_id)
+    @app.post("/notes/{note_id}/archive")
+    def archive(me: Me, note_id: str) -> RedirectResponse:
+        note_or_404(me, note_id)
+        me.store.archive(note_id)
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/notes/{note_id}/category", dependencies=[Depends(require_proxy)])
-    def category(note_id: str, category: str = Form("")) -> RedirectResponse:
-        note = note_or_404(note_id)
-        if category and category not in worker.categories() and category != note.category:
+    @app.post("/notes/{note_id}/category")
+    def category(me: Me, note_id: str, category: str = Form("")) -> RedirectResponse:
+        note = note_or_404(me, note_id)
+        if category and category not in me.worker.categories() and category != note.category:
             raise HTTPException(404, "no such category")
-        store.set_category(note_id, category)
+        me.store.set_category(note_id, category)
         return back(note)
 
-    @app.post("/notes/{note_id}/retry", dependencies=[Depends(require_proxy)])
-    def retry(note_id: str) -> RedirectResponse:
-        if note_or_404(note_id).archived_at:
+    @app.post("/notes/{note_id}/retry")
+    def retry(me: Me, note_id: str) -> RedirectResponse:
+        if note_or_404(me, note_id).archived_at:
             raise HTTPException(409, "archived notes have no audio left")
-        store.retry(note_id)
-        worker.enqueue(note_id)
+        me.store.retry(note_id)
+        me.worker.enqueue(note_id)
         return RedirectResponse(f"/#{note_id}", status_code=303)
 
-    @app.post("/notes/{note_id}/send", dependencies=[Depends(require_proxy)])
-    def send(note_id: str, target: str = Form("")) -> RedirectResponse:
-        note_or_404(note_id)
-        if target not in {r.target for r in worker.routes()}:
+    @app.post("/notes/{note_id}/send")
+    def send(me: Me, note_id: str, target: str = Form("")) -> RedirectResponse:
+        note_or_404(me, note_id)
+        if target not in {r.target for r in me.worker.routes()}:
             raise HTTPException(404, "no such target")
-        worker.send(note_id, target)
-        return back(note_or_404(note_id))
+        me.worker.send(note_id, target)
+        return back(note_or_404(me, note_id))
 
-    @app.post("/notes/{note_id}/delete", dependencies=[Depends(require_proxy)])
-    def delete(note_id: str) -> RedirectResponse:
-        note = note_or_404(note_id)
-        store.delete(note_id)
+    @app.post("/notes/{note_id}/delete")
+    def delete(me: Me, note_id: str) -> RedirectResponse:
+        note = note_or_404(me, note_id)
+        me.store.delete(note_id)
         return RedirectResponse("/archive" if note.archived_at else "/", status_code=303)
 
     return app

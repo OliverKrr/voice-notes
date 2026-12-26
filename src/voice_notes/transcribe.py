@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import extract, inbox, jev, mail, route
+from . import extract, hooks, inbox, jev, mail, route
 from .config import Config
 from .google import Google
 from .store import FORMATS, Store
@@ -47,6 +47,7 @@ class Worker:
         ask=jev.suggest,
         read=extract.ask,
         google: Google | None = None,
+        post=hooks.post,
     ):
         self._cfg = cfg
         self._store = store
@@ -55,7 +56,13 @@ class Worker:
         self._ask = ask
         self._read = read
         self._google = google or Google(cfg)
+        self._post = post
         self._queue: queue.Queue[str] = queue.Queue()
+
+    def configure(self, cfg: Config) -> None:
+        """Take over changed settings; the next note uses them."""
+        self._cfg = cfg
+        self._google = Google(cfg)
 
     def start(self) -> None:
         for note_id in self._store.pending_transcription():
@@ -128,9 +135,11 @@ class Worker:
         out = [route.Route(route.WORK, self._cfg.work_keywords)] if self._cfg.can_mail else []
         if self._cfg.can_mail_private:
             out.append(route.Route(route.PRIVATE, self._cfg.private_keywords))
-        if self._cfg.can_google:
+        if self._cfg.can_calendar:
             out.append(route.Route(route.CALENDAR, self._cfg.calendar_keywords))
+        if self._cfg.can_tasks:
             out.append(route.Route(route.TASK, self._cfg.task_keywords))
+        out += [route.Route(route.HOOK + n, h.keywords) for n, h in self._cfg.hooks.items()]
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 
@@ -139,10 +148,14 @@ class Worker:
         space = target.removeprefix("inbox:")
         if target in (route.WORK, route.PRIVATE):
             ok = self.mail(note_id, target)
-        elif target in (route.CALENDAR, route.TASK) and self._cfg.can_google:
+        elif (target == route.CALENDAR and self._cfg.can_calendar) or (
+            target == route.TASK and self._cfg.can_tasks
+        ):
             ok = self.create(note_id, target)
         elif target.startswith("inbox:") and space in inbox.available(self._cfg):
             ok = self.file(note_id, space)
+        elif target.startswith(route.HOOK) and target.removeprefix(route.HOOK) in self._cfg.hooks:
+            ok = self.hand_over(note_id, target)
         else:
             return False
         if ok:
@@ -186,6 +199,21 @@ class Worker:
             return False
         log.info("created a %s from %s", kind, note_id)
         self._store.set_created(note_id, kind, int(time.time()), made.title, made.when, made.link)
+        return True
+
+    def hand_over(self, note_id: str, target: str) -> bool:
+        """Hand the note to another service; its answer is shown like a created entry."""
+        note = self._store.get(note_id)
+        if note is None or not note.transcript:
+            return False
+        try:
+            made = self._post(self._cfg, target.removeprefix(route.HOOK), note)
+        except Exception as e:
+            log.warning("handing %s to %s failed: %s", note_id, target, e)
+            self._store.set_created(note_id, target, 0, error=_short(e))
+            return False
+        log.info("handed %s to %s", note_id, target)
+        self._store.set_created(note_id, target, int(time.time()), made.title, "", made.link)
         return True
 
     def mail(self, note_id: str, target: str = route.WORK) -> bool:

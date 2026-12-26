@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import Config
+from .google import Google
 from .route import strip
 from .store import FORMATS, Note
 
@@ -23,11 +24,11 @@ def subject(note: Note, cfg: Config) -> str:
     return f"Sprachnotiz: {text}" if text else "Sprachnotiz"
 
 
-def send(cfg: Config, note: Note, audio: Path) -> None:
+def build(cfg: Config, note: Note, audio: Path) -> EmailMessage:
     when = datetime.fromtimestamp(note.recorded_at, ZoneInfo(cfg.timezone))
     msg = EmailMessage()
     msg["Subject"] = subject(note, cfg)
-    msg["From"] = cfg.smtp_user
+    msg["From"] = cfg.user_email if cfg.can_gmail and cfg.user_email else cfg.smtp_user
     msg["To"] = cfg.work_mail_to
     duration = f"{note.duration_s // 60}:{note.duration_s % 60:02d}"
     msg.set_content(f"{note.transcript}\n\n-- \nAufgenommen {when:%d.%m.%Y %H:%M}, {duration} min")
@@ -39,6 +40,17 @@ def send(cfg: Config, note: Note, audio: Path) -> None:
             subtype=subtype,
             filename=f"{when:%Y-%m-%d_%H%M}.{note.fmt}",
         )
+    return msg
+
+
+def send(cfg: Config, note: Note, audio: Path) -> None:
+    """From the person's own linked Gmail when it may send, else through the SMTP account."""
+    msg = build(cfg, note, audio)
+    if cfg.can_gmail:
+        if not msg["From"]:
+            del msg["From"]  # Gmail fills in the account's address
+        Google(cfg).send_mail(msg.as_bytes())
+        return
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=60) as smtp:
         smtp.starttls()
         if cfg.smtp_user:

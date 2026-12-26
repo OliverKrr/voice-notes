@@ -54,6 +54,8 @@ that authenticates you for the web page.
    `https://notes.example.com/api/notes` and the Upload token.
 4. Record a note on the watch; it shows up on `https://notes.example.com/` once transcribed.
 
+The service is for one person as set up here; see [Several people](#several-people) for more.
+
 Mail, calendar and inbox routing are off until their variables are set (see
 [Configuration](#configuration)).
 
@@ -69,13 +71,37 @@ Every `/api` call needs `Authorization: Bearer <NOTES_UPLOAD_TOKEN>`.
   Optional `&target=<space>` addresses the note to a space inbox (see below).
 - `GET /api/notes?since=<unix s>`: complete notes, newest first, with transcript and status.
 
+## Several people
+
+Set `NOTES_USER_HEADER` to the header in which the reverse proxy names the signed-in person by
+mail address (`X-Forwarded-Email`, for example), and make the proxy replace a copy the client
+sent. Everyone then has notes, audio, an upload token, settings and a Google link of their own in
+`<data>/users/<id>/` (`src/voice_notes/tenants.py`), created on the first visit; whom the proxy
+lets in decides who can use the service. Everyone has the same functions. A request without the
+header gets 403.
+
+`NOTES_OWNER_EMAIL` names the person the personal variables below belong to (upload token,
+recipients, SMTP account, Google refresh token). They apply to nobody else. The notes of a former
+single-user install move to that person on the first start. Space inboxes take notes only from
+`NOTES_INBOX_USERS`, because a note there instructs an agent.
+
+People link their own Google account on the settings page once a **web** OAuth client is
+configured (`NOTES_GOOGLE_WEB_CLIENT_ID`, `NOTES_GOOGLE_WEB_CLIENT_SECRET`, and
+`NOTES_GOOGLE_REDIRECT_URI` = the page's public address + `/google/callback`, registered on the
+client). It asks for `calendar.events`, `tasks` and `gmail.send`; mails then go out from the
+person's own Gmail instead of the SMTP account. Keep the Google project "in production", since
+links made in testing mode expire after a week.
+
+Back up `users/*/notes.db` with SQLite's backup call. `users/*/secrets.json` holds the tokens:
+leave it out of a backup others can read.
+
 ## Web page
 
 `/`, `/settings` and `/notes/<id>/...` answer only requests that carry the proxy header
 (`NOTES_PROXY_HEADER`, default `X-Notes-Proxy-Secret`, equal to `NOTES_PROXY_SECRET`). An
 authenticating reverse proxy adds it and maps the page under its own path prefix; the page's
 links are root-absolute and the proxy rewrites them. `/settings` shows the upload URL and token
-for the watch app's settings. The page also records: its Record button uses the browser's
+for the watch app's settings, and changes the mail recipients, the keywords and the Google link. The page also records: its Record button uses the browser's
 MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
 part logic as the API, behind the proxy instead of the token.
 
@@ -108,6 +134,10 @@ any target, and the page shows where a note went or why it failed.
   `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
   mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
   user, whose sessions read and delete the files.
+- **Hooks** (`NOTES_HOOKS` set): the note is posted as JSON (`user`, `id`, `recorded_at`,
+  `transcript`) to another service with a bearer secret (`src/voice_notes/hooks.py`). The answer's
+  optional `title` and `link` are shown on the note. The receiver should treat `id` as unique per
+  user, since a send can be repeated.
 - **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
   hand-over sends `target=coach`) files the note into that space's inbox right after
   transcription, without a spoken keyword. The target must be a mounted inbox; anything else is
@@ -140,7 +170,9 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NOTES_DATA_DIR` | `/data` | SQLite database, `audio/<id>.ogg`, `parts/` |
-| `NOTES_UPLOAD_TOKEN` | required | Bearer token of the API |
+| `NOTES_UPLOAD_TOKEN` | required | Bearer token of the API; with several people the owner's, and optional |
+| `NOTES_USER_HEADER` | empty | Header naming the signed-in person; empty: one person |
+| `NOTES_OWNER_EMAIL` | empty | Whose the personal values and the notes of a single-user install are |
 | `NOTES_PROXY_SECRET` | required | Value of the proxy header |
 | `NOTES_PUBLIC_UPLOAD_URL` | empty | Shown on the settings page |
 | `NOTES_PUBLIC_STATIC_URL` | empty | Public URL of `/static`; set it to make the page installable |
@@ -163,11 +195,17 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_GOOGLE_REFRESH_TOKEN` | empty | Refresh token with the scopes `calendar.events` and `tasks` |
 | `NOTES_GOOGLE_CALENDAR_ID` | `primary` | Calendar new events go to |
 | `NOTES_GOOGLE_TASKLIST` | `@default` | Task list new tasks go to |
+| `NOTES_GOOGLE_WEB_CLIENT_ID` | empty | OAuth client (Web application) for the settings page's Google link |
+| `NOTES_GOOGLE_WEB_CLIENT_SECRET` | empty | |
+| `NOTES_GOOGLE_REDIRECT_URI` | empty | `<public page address>/google/callback` |
 | `NOTES_CALENDAR_KEYWORDS` | `termin,kalender` | Words that make a note a calendar event |
 | `NOTES_TASK_KEYWORDS` | `aufgabe,todo,to-do` | Words that make a note a task |
 | `NOTES_EXTRACT_MODEL` | `mistral-small-3.2-24b-instruct-2506` | Chat model at `NOTES_STT_URL` that reads event and task fields |
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
+| `NOTES_INBOX_USERS` | the owner | Addresses whose notes may go to the inboxes, comma separated |
+| `NOTES_HOOKS` | empty | `name=url\|keyword,keyword;…`, e.g. `books=http://books:8080/voice\|expense` |
+| `NOTES_HOOK_<NAME>_SECRET` | empty | Bearer secret for that hook; required for each |
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |
 | `NOTES_JEV_URL` | `https://api.typesafe.ai/v1` | TypeSafe API base URL |
 | `NOTES_JEV_MODEL` | `jev-latest` | |

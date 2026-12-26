@@ -8,6 +8,7 @@ sentence ("Ich gehe heute nicht zur Arbeit") addresses nothing.
 import re
 from dataclasses import dataclass
 
+HOOK = "hook:"
 WORK = "work"
 PRIVATE = "private"
 CALENDAR = "calendar"
