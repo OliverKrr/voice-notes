@@ -1,6 +1,8 @@
 """Several people on one service: nothing of one person reaches another."""
 
 import json
+import shutil
+import sqlite3
 import stat
 from dataclasses import replace
 from unittest import mock
@@ -145,6 +147,21 @@ def test_single_user_notes_become_the_owners(tmp_path):
     assert tenants.get(OTHER).store.get("old") is None
     assert not (tmp_path / "notes.db").exists()
     assert service(tmp_path)[1].get(OWNER).store.get("old") is not None
+
+
+def test_the_move_takes_notes_still_in_the_wal(tmp_path):
+    """A stopped container leaves a database whose rows are only in notes.db-wal."""
+    live = Store(tmp_path / "live")
+    live._db.execute("PRAGMA wal_autocheckpoint=0")
+    for i in range(5):
+        live.put_part(f"n{i}", 0, 1, i + 1, 1, b"OggS")
+    root = tmp_path / "root"
+    shutil.copytree(tmp_path / "live", root)  # the connection is open: nothing checkpointed
+    alone = sqlite3.connect(f"file:{root}/notes.db?immutable=1", uri=True)
+    with pytest.raises(sqlite3.OperationalError):
+        alone.execute("SELECT count(*) FROM notes")
+    alone.close()
+    assert len(service(root)[1].get(OWNER).store.list()) == 5
 
 
 def test_settings_form(tmp_path):
