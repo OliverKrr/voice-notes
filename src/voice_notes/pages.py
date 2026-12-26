@@ -374,8 +374,9 @@ def _google(cfg: Config) -> str:
         }
         state = f"<p>Linked: {', '.join(k for k, on in allowed.items() if on)}.</p>"
         off = (
-            "<form method='post' action='/google/disconnect' onsubmit=\"return confirm('Unlink "
-            "Google?')\"><button class='danger'>Unlink</button></form>"
+            '<form method="post" action="/google/disconnect" '
+            "onsubmit=\"return confirm('Unlink Google?')\">"
+            '<button class="danger">Unlink</button></form>'
         )
     else:
         state = "<p>Not linked. Notes cannot become calendar entries, tasks or mails yet.</p>"

@@ -186,6 +186,8 @@ def test_linking_google(tmp_path):
     assert sent[0]["code"] == "c" and sent[0]["client_secret"] == "web-secret"
     assert [r.target for r in tenants.get(OTHER).worker.routes()] == ["calendar"]
     assert tenants.get(OWNER).cfg.google_refresh_token == "owner-refresh"
+    # The proxy moves only double-quoted attributes onto its prefix.
+    assert ' action="/google/disconnect"' in client.get("/settings", headers=as_user(OWNER)).text
     client.post("/google/disconnect", headers=as_user(OWNER))
     assert not tenants.get(OWNER).cfg.google_linked
 
