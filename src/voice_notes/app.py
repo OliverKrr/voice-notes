@@ -10,16 +10,16 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from . import connect, pages
 from .config import Config
-from .store import FORMATS, NOTE_ID, Store, StoreError
+from .store import DONE, FAILED, FORMATS, NOTE_ID, Store, StoreError
 from .tenants import SettingsError, Tenant, Tenants
 from .transcribe import Worker
 
@@ -95,13 +95,13 @@ def create_app(
         ]
         return JSONResponse(
             {
-                "name": "Voice notes",
-                "short_name": "Voice notes",
+                "name": cfg.app_name,
+                "short_name": cfg.app_name,
                 "start_url": cfg.page_url,
                 "scope": cfg.page_url,
                 "display": "standalone",
-                "background_color": "#121212",
-                "theme_color": "#121212",
+                "background_color": "#0E1726",
+                "theme_color": "#0E1726",
                 "icons": icons,
             },
             media_type="application/manifest+json",
@@ -196,29 +196,80 @@ def create_app(
         categories = [(c, pages.label(c)) for c in me.worker.categories()]
         return targets, categories
 
+    def outcome(done: str) -> str:
+        """What the last action on several notes did, from the redirect's own parameter."""
+        m = re.fullmatch(r"(archive|delete|send|sending|category)-(\d{1,4})-(\d{1,4})", done)
+        if not m:
+            return ""
+        words = {
+            "archive": "archived",
+            "delete": "deleted",
+            "send": "sent",
+            "sending": "on their way; reload in a moment",
+            "category": "changed",
+        }
+        n, left = int(m[2]), int(m[3])
+        text = f"{n} {'note' if n == 1 else 'notes'} {words[m[1]]}."
+        return f"{text} {left} could not be, see there." if left else text
+
     @app.get("/", response_class=HTMLResponse)
-    def index(me: Me) -> str:
+    def index(me: Me, done: str = "") -> str:
         targets, categories = choices(me)
-        archived = len(me.store.list(archived=True))
-        return pages.index(
-            me.store.list(archived=False),
-            when,
-            cfg.public_static_url,
-            targets,
-            categories,
-            archived,
-        )
+        notes = me.store.list(archived=False)
+        return pages.index(cfg, notes, when, targets, categories, outcome(done))
 
     @app.get("/archive", response_class=HTMLResponse)
-    def archive_page(me: Me, category: str | None = None) -> str:
+    def archive_page(me: Me, category: str | None = None, done: str = "") -> str:
         targets, categories = choices(me)
         counts: dict[str, int] = {}
         for n in me.store.list(archived=True):
             counts[n.category] = counts.get(n.category, 0) + 1
         notes = me.store.list(archived=True, category=category)
-        return pages.archive(
-            notes, counts, category, when, cfg.public_static_url, targets, categories
-        )
+        return pages.archive(cfg, notes, counts, category, when, targets, categories, outcome(done))
+
+    def send_all(me: Tenant, ids: list[str], target: str) -> None:
+        for note_id in ids:
+            me.worker.send(note_id, target)
+
+    @app.post("/notes/bulk")
+    def bulk(
+        me: Me,
+        later: BackgroundTasks,
+        action: Annotated[Literal["archive", "delete", "send", "category"], Form()],
+        ids: Annotated[list[str], Form(max_length=1000)],
+        target: Annotated[str, Form()] = "",
+        category: Annotated[str, Form()] = "",
+        page: Annotated[Literal["/", "/archive"], Form()] = "/",
+    ) -> RedirectResponse:
+        """One action on several notes. What it cannot be done to is left alone and counted."""
+        if action == "send" and target not in {r.target for r in me.worker.routes()}:
+            raise HTTPException(404, "no such target")
+        if action == "category" and category and category not in me.worker.categories():
+            raise HTTPException(404, "no such category")
+        if action == "send" and len(ids) > 3:  # each may take seconds, a proxy would give up
+            known = [i for i in dict.fromkeys(ids) if NOTE_ID.match(i) and me.store.get(i)]
+            later.add_task(send_all, me, known, target)
+            return RedirectResponse(f"{page}?done=sending-{len(known)}-0", status_code=303)
+        done = left = 0
+        for note_id in dict.fromkeys(ids):
+            note = me.store.get(note_id) if NOTE_ID.match(note_id) else None
+            ready = note is not None and note.status in (DONE, FAILED)
+            if note is None:
+                ok = False
+            elif action == "delete":
+                me.store.delete(note_id)
+                ok = True
+            elif action == "category":
+                me.store.set_category(note_id, category)
+                ok = True
+            elif action == "archive":
+                ok = ready and not note.archived_at
+                if ok:
+                    me.store.archive(note_id)
+            else:
+                ok = bool(note.transcript) and me.worker.send(note_id, target)
+            done, left = done + ok, left + (not ok)
+        return RedirectResponse(f"{page}?done={action}-{done}-{left}", status_code=303)
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings(me: Me, said: str = "") -> str:

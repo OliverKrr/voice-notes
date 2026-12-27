@@ -137,7 +137,9 @@ any target, and the page shows where a note went or why it failed.
 - **Hooks** (`NOTES_HOOKS` set): the note is posted as JSON (`user`, `id`, `recorded_at`,
   `transcript`) to another service with a bearer secret (`src/voice_notes/hooks.py`). The answer's
   optional `title` and `link` are shown on the note. The receiver should treat `id` as unique per
-  user, since a send can be repeated.
+  user, since a send can be repeated. Words in the third field are everyday ones ("einkaufen"):
+  they send a note only when it begins with them or tells "ich habe ..., wir waren ...", names an
+  amount of money, and no other route's keyword matched. A shopping list stays a note.
 - **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
   hand-over sends `target=coach`) files the note into that space's inbox right after
   transcription, without a spoken keyword. The target must be a mounted inbox; anything else is
@@ -162,8 +164,11 @@ hand. The archive filters by category, and a note's category can be changed on e
 `/static/manifest.webmanifest` and the icons beside it need no proxy header, because Chrome
 fetches them without the page's login cookie; route `/static/` to the service publicly. With
 `NOTES_PUBLIC_STATIC_URL` set, the page links them, and Chrome's menu offers "Install app",
-which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is the icon source
-(`rsvg-convert -w 512 -h 512 icon.svg -o icon-512.png`, and 192 likewise).
+which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/cockpit.css`
+holds the base styles and colours, light and dark.
+
+**Several notes at once:** "Select" on either page turns the cards into a short list to tick, with
+send, category, archive, share and delete for all ticked ones (`POST /notes/bulk`).
 
 ## Configuration
 
@@ -176,6 +181,7 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_PROXY_SECRET` | required | Value of the proxy header |
 | `NOTES_PUBLIC_UPLOAD_URL` | empty | Shown on the settings page |
 | `NOTES_PUBLIC_STATIC_URL` | empty | Public URL of `/static`; set it to make the page installable |
+| `NOTES_APP_NAME` | `Voice notes` | Name shown on the page and of the installed app |
 | `NOTES_PAGE_URL` | `/` | The page's URL path behind the proxy: the installed app's start URL and scope |
 | `NOTES_STT_URL` | `https://api.scaleway.ai/v1` | OpenAI-compatible base URL |
 | `NOTES_STT_KEY` | empty | API key; without one every note shows "transcription failed" |
@@ -204,7 +210,7 @@ which opens `NOTES_PAGE_URL` full screen. `src/voice_notes/static/icon.svg` is t
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 | `NOTES_INBOX_USERS` | the owner | Addresses whose notes may go to the inboxes, comma separated |
-| `NOTES_HOOKS` | empty | `name=url\|keyword,keyword;…`, e.g. `books=http://books:8080/voice\|expense` |
+| `NOTES_HOOKS` | empty | `name=url\|keyword,keyword\|money word,money word;…`, e.g. `books=http://books:8080/voice\|expense\|bought,paid` |
 | `NOTES_HOOK_<NAME>_SECRET` | empty | Bearer secret for that hook; required for each |
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |
 | `NOTES_JEV_URL` | `https://api.typesafe.ai/v1` | TypeSafe API base URL |

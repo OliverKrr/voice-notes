@@ -20,10 +20,24 @@ FILLER = (
 ).split()
 
 
+# "I went shopping": the everyday way to begin telling what was spent.
+TELLING = (
+    "ich wir war waren habe haben hab bin sind heute gestern eben gerade kurz mal schon".split()
+)
+MONEY = re.compile(
+    r"\d(?:[\d.,]*\d)?\s*(?:€|eur\b|euros?\b|cents?\b|chf\b|franken\b|usd\b|dollars?\b|gbp\b)"
+    r"|[€$£]\s*\d",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class Route:
     target: str  # "work", or "inbox:<space>"
     keywords: tuple[str, ...]
+    # Everyday words that count only when the note names an amount of money: "Einkaufen: Milch"
+    # is a shopping list, "Ich war einkaufen, 23 Euro" is an expense.
+    money_keywords: tuple[str, ...] = ()
 
 
 def _keyword(k: str) -> str:
@@ -47,12 +61,35 @@ def strip(text: str, keywords: tuple[str, ...]) -> str | None:
     return text[m.end() :] if m else None
 
 
+def spends(text: str, keywords: tuple[str, ...]) -> bool:
+    """Whether the note tells of spending with one of these words, and says how much."""
+    words = sorted((_keyword(k) for k in keywords if re.search(r"\w", k)), key=len, reverse=True)
+    if not words or not MONEY.search(text):
+        return False
+    kw = "|".join(words)
+    begin = "|".join((*FILLER, *TELLING))
+    # Right at the start, or within the first words of "Ich habe ..." / "Wir waren ...".
+    return bool(
+        re.match(rf"^\W*(?:(?:{begin})\W+){{0,6}}(?:{kw})(?!\w)", text, re.IGNORECASE)
+        or re.match(
+            rf"^\W*(?:(?:{begin})\W+){{0,3}}(?:ich|wir)\W+(?:war|waren|habe|haben|hab)\W+"
+            rf"(?:[^\s.!?]+[\s,]+){{0,10}}?(?:{kw})(?!\w)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def match(text: str, routes: tuple[Route, ...]) -> tuple[Route, str] | None:
     """The first route the text is addressed to, and the text after its keyword."""
     for r in routes:
         rest = strip(text, r.keywords)
         if rest is not None:
             return r, rest
+    # Only after every addressed route: "Aufgabe: 20 Euro ..." stays a task.
+    for r in routes:
+        if spends(text, r.money_keywords):
+            return r, text
     return None
 
 

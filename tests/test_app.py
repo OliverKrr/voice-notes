@@ -560,7 +560,7 @@ def test_archive_keeps_the_transcript_and_drops_the_audio(env):
     assert not store.audio_path("a1").exists()
     assert client.get("/notes/a1/audio", headers=PROXY).status_code == 404
     front = client.get("/", headers=PROXY).text
-    assert 'id="a1"' not in front and "Archive (1)" in front
+    assert 'id="a1"' not in front
     page = client.get("/archive", headers=PROXY).text
     assert 'id="a1"' in page and "/notes/a1/audio" not in page and "audio deleted" in page
     assert len(client.get("/api/notes", headers=TOKEN).json()) == 1  # the API lists both

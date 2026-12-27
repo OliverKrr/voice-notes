@@ -65,6 +65,8 @@ class Config:
     jev_model: str = "jev-latest"
     # Jev sends a note no keyword addressed when at least this sure (0..1); 0 never.
     jev_send_min: float = 0.0
+    # What the page and the installed app are called.
+    app_name: str = "Voice notes"
     # Several people: the proxy names the signed-in one in this header. Empty: a single user.
     user_header: str = ""
     # Whose the personal values above are (recipients, SMTP, Google token) and the notes of a
@@ -134,6 +136,7 @@ class Config:
             proxy_header=env.get("NOTES_PROXY_HEADER", "X-Notes-Proxy-Secret"),
             public_upload_url=env.get("NOTES_PUBLIC_UPLOAD_URL", ""),
             public_static_url=env.get("NOTES_PUBLIC_STATIC_URL", "").rstrip("/"),
+            app_name=env.get("NOTES_APP_NAME", "").strip() or "Voice notes",
             page_url=env.get("NOTES_PAGE_URL", "/"),
             stt_url=env.get("NOTES_STT_URL", "https://api.scaleway.ai/v1").rstrip("/"),
             stt_key=env.get("NOTES_STT_KEY", ""),

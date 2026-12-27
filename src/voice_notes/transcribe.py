@@ -139,7 +139,10 @@ class Worker:
             out.append(route.Route(route.CALENDAR, self._cfg.calendar_keywords))
         if self._cfg.can_tasks:
             out.append(route.Route(route.TASK, self._cfg.task_keywords))
-        out += [route.Route(route.HOOK + n, h.keywords) for n, h in self._cfg.hooks.items()]
+        out += [
+            route.Route(route.HOOK + n, h.keywords, h.money_keywords)
+            for n, h in self._cfg.hooks.items()
+        ]
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 

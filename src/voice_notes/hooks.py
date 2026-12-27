@@ -19,22 +19,31 @@ class Hook:
     url: str
     keywords: tuple[str, ...]
     secret: str = ""
+    money_keywords: tuple[str, ...] = ()  # count only when the note names an amount of money
 
 
 def parse(spec: str, env: dict[str, str]) -> dict[str, Hook]:
-    """`books=http://books:8080/voice|expense,spent;…`, secrets in NOTES_HOOK_<NAME>_SECRET."""
+    """`books=http://books:8080/voice|expense,spent|shopping,paid;…`: words that address the note,
+    then words that count only with an amount of money. Secrets in NOTES_HOOK_<NAME>_SECRET."""
     out: dict[str, Hook] = {}
     for entry in filter(None, (e.strip() for e in spec.split(";"))):
         name, _, rest = entry.partition("=")
-        url, _, keywords = rest.partition("|")
+        url, *lists = rest.split("|")
         name = name.strip()
-        if not re.fullmatch(r"[a-z0-9]{1,20}", name) or not url.startswith(("http://", "https://")):
+        if (
+            len(lists) > 2
+            or not re.fullmatch(r"[a-z0-9]{1,20}", name)
+            or not url.startswith(("http://", "https://"))
+        ):
             raise ValueError(f"NOTES_HOOKS entry not understood: {entry[:60]}")
-        words = tuple(k.strip().lower() for k in keywords.split(",") if k.strip())
+        words, money = (
+            tuple(k.strip().lower() for k in part.split(",") if k.strip())
+            for part in (*lists, "", "")[:2]
+        )
         secret = env.get(f"NOTES_HOOK_{name.upper()}_SECRET", "")
         if not secret:
             raise ValueError(f"NOTES_HOOK_{name.upper()}_SECRET is missing")
-        out[name] = Hook(url.strip(), words, secret)
+        out[name] = Hook(url.strip(), words, secret, money)
     return out
 
 

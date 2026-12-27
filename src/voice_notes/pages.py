@@ -2,48 +2,49 @@
 
 from collections.abc import Callable
 from html import escape
+from pathlib import Path
 from urllib.parse import quote
 
 from .config import Config
 from .store import DONE, FAILED, Note
 
-STYLE = """
-:root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1b; --muted:#666; --card:#f4f4f4;
-  --accent:#0a66c2; --danger:#b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#eee; --muted:#9a9a9a;
-  --card:#1f1f1f; --accent:#6ab0ff; --danger:#ff8a80; } }
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--fg);
-  font: 16px/1.45 system-ui, -apple-system, sans-serif; }
-main { max-width: 720px; margin: 0 auto; padding: 16px; }
-header { display:flex; justify-content:space-between; align-items:baseline; }
-h1 { font-size: 1.4rem; margin: 0 0 12px; }
-a { color: var(--accent); }
-.note { background:var(--card); border-radius:12px; padding:12px; margin:12px 0; }
-.meta { color:var(--muted); font-size:.9rem; display:flex; justify-content:space-between; }
-audio { width:100%; margin:8px 0; }
-textarea { width:100%; min-height:5em; font:inherit; padding:8px; border-radius:8px;
-  border:1px solid var(--muted); background:var(--bg); color:var(--fg); }
-.row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
-select { font:inherit; padding:6px; border-radius:8px; border:1px solid var(--muted);
-  background:var(--bg); color:var(--fg); }
-button { font:inherit; padding:6px 14px; border-radius:8px; border:1px solid var(--muted);
-  background:var(--bg); color:var(--fg); cursor:pointer; }
-button.danger { color:var(--danger); border-color:var(--danger); }
-.status { color:var(--muted); font-style:italic; }
-.error { color:var(--danger); font-size:.9rem; }
+STYLE = (
+    (Path(__file__).parent / "static" / "cockpit.css").read_text()
+    + """
+/* Only what the shared cockpit.css does not have. */
+.note { scroll-margin-top:100px; }
+.note .meta { display:flex; justify-content:space-between; gap:8px; }
+.note .meta label { display:none; }
+audio { width:100%; height:40px; margin:8px 0 4px; }
+textarea { min-height:5em; }
+.status { color:var(--muted); font-size:.9rem; margin:.4rem 0; }
+.note details { margin-top:8px; }
+.note details form { display:flex; gap:8px; margin-top:8px; }
+.note details select { flex:1; }
 .recorder { display:flex; align-items:center; gap:12px; }
-button.big { font-size:1.1rem; padding:10px 22px; }
-button:disabled { opacity:.5; }
-h2 { font-size:1.1rem; margin:24px 0 8px; }
-input { width:100%; font:inherit; padding:8px; border-radius:8px;
-  border:1px solid var(--muted); background:var(--bg); color:var(--fg); }
-code { word-break: break-all; background:var(--card); padding:2px 4px; border-radius:4px; }
-.chip { display:inline-block; padding:2px 10px; border-radius:999px; border:1px solid var(--muted);
-  color:var(--fg); text-decoration:none; font-size:.9rem; margin:0 6px 6px 0; }
-.chip.on { background:var(--accent); border-color:var(--accent); color:var(--bg); }
-nav.links a { margin-left:12px; }
+code { word-break:break-all; background:var(--soft); padding:2px 4px; border-radius:4px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+form.settings p { margin:.7rem 0; }
+.tools { display:flex; justify-content:flex-end; margin:-4px 0 4px; }
+#bulk { display:none; }
+/* Selecting: a card is its date and its text, a tap anywhere on it ticks it. */
+.selecting .tools, .selecting .recorder, .selecting .note audio, .selecting .note form,
+.selecting .note details, .selecting .note .status { display:none; }
+.selecting .note { cursor:pointer; padding:10px 14px; }
+.selecting .note .meta { justify-content:flex-start; align-items:center; }
+.selecting .note .meta label { display:flex; }
+.selecting .note:has(input:checked) { border-color:var(--accent); background:var(--soft); }
+.note .short { display:none; }
+.selecting .note .short { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  overflow:hidden; margin:4px 0 0; }
+.selecting #bulk { display:block; position:sticky; bottom:0; z-index:4; background:var(--bg);
+  border-top:1px solid var(--line); margin:0 -14px; padding:10px 14px 14px; }
+#bulk .row { margin:0 0 8px; }
+#bulk .row:last-child { margin:0; }
+#bulk select { flex:1; width:auto; min-width:0; }
+#bulk .grow { flex:1; }
 """
+)
 
 # The page's recorder. Its upload base comes from the form's action, an attribute the proxy has
 # already moved onto its prefix; script never builds URLs from location.
@@ -121,9 +122,81 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
 if (document.querySelector('.status-pending')) {
   setInterval(function () {
     var busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+    busy = busy || document.body.classList.contains('selecting') ||
+      Array.prototype.some.call(document.querySelectorAll('.note textarea'), function (t) {
+        return t.value !== t.defaultValue; });
     if (!busy && !(typeof mr !== 'undefined' && mr && mr.state === 'recording')) location.reload();
   }, 8000);
 }
+"""
+
+# Selecting several notes. Without script there is no button for it and every note works alone.
+SELECT_JS = """
+var bulk = document.getElementById('bulk'), pick = document.getElementById('pick');
+if (bulk && pick) {
+  pick.hidden = false;
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name=ids]'));
+  var count = bulk.querySelector('.count'), all = bulk.querySelector('[data-all]');
+  var update = function () {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    count.textContent = n + ' selected';
+    all.textContent = n === boxes.length ? 'None' : 'All';
+    bulk.querySelectorAll('button[name=action], [data-text]').forEach(function (b) {
+      b.disabled = !n;
+    });
+    return n;
+  };
+  var mode = function (on) {
+    document.body.classList.toggle('selecting', on);
+    if (!on) boxes.forEach(function (b) { b.checked = false; });
+    update();
+  };
+  pick.addEventListener('click', function () { mode(true); });
+  bulk.querySelector('[data-cancel]').addEventListener('click', function () { mode(false); });
+  all.addEventListener('click', function () {
+    var on = all.textContent === 'All';
+    boxes.forEach(function (b) { b.checked = on; });
+    update();
+  });
+  document.querySelectorAll('.note').forEach(function (card) {
+    var box = card.querySelector('input[name=ids]');
+    if (!box) return;
+    card.addEventListener('click', function (e) {
+      if (!document.body.classList.contains('selecting') || e.target.closest('label')) return;
+      box.checked = !box.checked;
+      update();
+    });
+    box.addEventListener('change', update);
+  });
+  bulk.addEventListener('submit', function (e) {
+    var n = update(), what = e.submitter && e.submitter.value;
+    if (!n) { e.preventDefault(); return; }
+    var many = n + (n === 1 ? ' note' : ' notes');
+    var ask = { delete: 'Delete ' + many + ' with audio?',
+      archive: 'Archive ' + many + '? The audio is deleted, the text stays.',
+      send: 'Send ' + many + ' to "' + (bulk.elements.target
+        ? bulk.elements.target.selectedOptions[0].text : '') + '"?' }[what];
+    if (ask && !confirm(ask)) e.preventDefault();
+  });
+  bulk.querySelector('[data-text]').addEventListener('click', async function () {
+    var text = boxes.filter(function (b) { return b.checked; }).map(function (b) {
+      var c = b.closest('.note');
+      return c.querySelector('.when').textContent + '\\n' + c.querySelector('textarea').value;
+    }).join('\\n\\n');
+    if (navigator.share) {
+      try { await navigator.share({ text: text }); } catch (e) { /* dismissed */ }
+    } else {
+      await navigator.clipboard.writeText(text);
+      count.textContent = 'Copied';
+    }
+  });
+}
+// Save appears once there is something to save.
+document.querySelectorAll('.note textarea').forEach(function (t) {
+  var save = t.closest('form').querySelector('[data-save]');
+  save.hidden = true;
+  t.addEventListener('input', function () { save.hidden = t.value === t.defaultValue; });
+});
 """
 
 SHARE_JS = """
@@ -168,21 +241,30 @@ def label(target: str) -> str:
     return names.get(target, target.capitalize())
 
 
-def _page(title: str, body: str, static_url: str = "") -> str:
+def page(cfg: Config, title: str, body: str, here: str = "") -> str:
+    """The frame every page shares: icon, app name, page title and the places."""
     # Absolute URLs on purpose: the proxy rewrites root-absolute ones onto its login prefix.
+    static = escape(cfg.public_static_url)
     install = (
-        f'<link rel="manifest" href="{escape(static_url)}/manifest.webmanifest">'
-        f'<link rel="icon" href="{escape(static_url)}/icon-192.png">'
-        f'<link rel="apple-touch-icon" href="{escape(static_url)}/icon-192.png">'
-        if static_url
+        f'<link rel="manifest" href="{static}/manifest.webmanifest">'
+        f'<link rel="icon" href="{static}/icon-192.png">'
+        f'<link rel="apple-touch-icon" href="{static}/icon-192.png">'
+        if static
         else ""
     )
+    places = "".join(
+        f'<a href="{path}"{' aria-current="page"' if path == here else ""}>{name}</a>'
+        for path, name in (("/", "Notes"), ("/archive", "Archive"), ("/settings", "Settings"))
+    )
+    name = escape(cfg.app_name)
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<!doctype html><html lang="en" data-app="notes"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta name="theme-color" content="#121212">'
-        f"{install}<title>{escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><main>{body}</main><script>{SHARE_JS}{RECORD_JS}</script></body></html>"
+        '<meta name="theme-color" content="#0E1726">'
+        f"{install}<title>{escape(title)} · {name}</title><style>{STYLE}</style></head>"
+        '<body><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
+        f'<a href="/">{name}</a> <span>· {escape(title)}</span></h1><nav>{places}</nav></header>'
+        f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}</script></body></html>"
     )
 
 
@@ -277,64 +359,108 @@ def _note(
         if categories and n.status in (DONE, FAILED)
         else ""
     )
+    share_audio = (
+        "" if archived else '<button type="button" data-share="audio">Share with audio</button>'
+    )
     audio = "" if archived else f'<audio controls preload="none" src="/notes/{nid}/audio"></audio>'
+    open_ = " open" if n.status == FAILED else ""
     return f"""
-<section class="note" id="{nid}">
-  <div class="meta"><span>{escape(when(n.recorded_at))}</span>
-    <span>{_duration(n.duration_s)} · {n.size_bytes // 1024} KB</span></div>
+<section class="card note" id="{nid}">
+  <div class="meta muted"><label><input type="checkbox" name="ids" value="{nid}" form="bulk"
+    aria-label="Select this note"></label><span class="when">{escape(when(n.recorded_at))}</span>
+    <span>{_duration(n.duration_s)}</span></div>
+  <p class="short">{escape(n.transcript[:200] or "No text")}</p>
   {audio}
   {status}{sent}
   <form method="post" action="/notes/{nid}/transcript">
     <textarea name="transcript" aria-label="Transcript">{escape(n.transcript)}</textarea>
-    <div class="row"><button>Save</button>
-      <button type="button" data-share="text">Share text</button>
-      <button type="button" data-share="audio">Share with audio</button></div>
+    <div class="row"><button data-save>Save</button>
+      <button type="button" data-share="text">Share</button></div>
   </form>
-  <div class="row">{category}</div>
-  <div class="row">{retry}{send}{archive}
+  <details{open_}><summary>More</summary>
+    {send}{category}
+    <div class="row">{share_audio}{retry}{archive}
     <form method="post" action="/notes/{nid}/delete"
       onsubmit="return confirm('Delete this note and its audio?')">
-      <button class="danger">Delete</button></form></div>
+      <button class="danger">Delete</button></form></div></details>
 </section>"""
 
 
-def _header(title: str, archived: int | None) -> str:
-    links = (
-        '<a href="/">Notes</a>'
-        if archived is None
-        else f'<a href="/archive">Archive ({archived})</a>'
+def _bulk(targets: list[tuple[str, str]], categories: list[tuple[str, str]], here: str) -> str:
+    """The bar for several selected notes; the cards' checkboxes belong to this form."""
+    send = (
+        f'<div class="row"><select name="target" aria-label="Send to">{_options(targets)}</select>'
+        '<button name="action" value="send">Send</button></div>'
+        if targets
+        else ""
     )
+    choices = [("", "No category"), *categories]
+    category = (
+        '<div class="row"><select name="category" aria-label="Category">'
+        f'{_options(choices)}</select><button name="action" value="category">Set</button></div>'
+        if categories
+        else ""
+    )
+    archive = '<button name="action" value="archive">Archive</button>' if here == "/" else ""
     return (
-        f'<header><h1>{escape(title)}</h1><nav class="links">{links}'
-        '<a href="/settings">Settings</a></nav></header>'
+        '<form id="bulk" method="post" action="/notes/bulk">'
+        f'<input type="hidden" name="page" value="{here}">'
+        '<div class="row"><strong class="count grow">0 selected</strong>'
+        '<button type="button" class="quiet" data-all>All</button>'
+        '<button type="button" class="quiet" data-cancel>Cancel</button></div>'
+        f'{send}{category}<div class="row">{archive}'
+        '<button type="button" data-text>Share text</button>'
+        '<button class="danger" name="action" value="delete">Delete</button></div></form>'
     )
+
+
+PICK = (
+    '<div class="tools"><button type="button" class="quiet" id="pick" hidden>Select</button></div>'
+)
+
+
+def _notes(
+    notes: list[Note],
+    when: Callable[[int], str],
+    targets: list[tuple[str, str]],
+    categories: list[tuple[str, str]],
+    here: str,
+) -> str:
+    if not notes:
+        return '<p class="card">Nothing here.</p>'
+    items = "".join(_note(n, when, targets, categories) for n in notes)
+    return PICK + items + _bulk(targets, categories, here)
+
+
+def _said(message: str) -> str:
+    return f'<p class="card" role="status">{escape(message)}</p>' if message else ""
 
 
 def index(
+    cfg: Config,
     notes: list[Note],
     when: Callable[[int], str],
-    static_url: str = "",
-    targets: list[tuple[str, str]] | None = None,
-    categories: list[tuple[str, str]] | None = None,
-    archived: int = 0,
+    targets: list[tuple[str, str]],
+    categories: list[tuple[str, str]],
+    message: str = "",
 ) -> str:
-    cats = categories or []
-    items = "".join(_note(n, when, targets or [], cats) for n in notes) or "<p>No notes.</p>"
     recorder = (
-        '<form class="note recorder" id="rec" method="post" action="/notes/new/parts">'
-        '<button class="big">Record</button> <span class="status"></span></form>'
+        '<form class="card recorder" id="rec" method="post" action="/notes/new/parts">'
+        '<button class="main">Record</button> <span class="status"></span></form>'
     )
-    return _page("Voice notes", _header("Voice notes", archived) + recorder + items, static_url)
+    body = _said(message) + recorder + _notes(notes, when, targets, categories, "/")
+    return page(cfg, "Notes", body, "/")
 
 
 def archive(
+    cfg: Config,
     notes: list[Note],
     counts: dict[str, int],
     current: str | None,
     when: Callable[[int], str],
-    static_url: str = "",
-    targets: list[tuple[str, str]] | None = None,
-    categories: list[tuple[str, str]] | None = None,
+    targets: list[tuple[str, str]],
+    categories: list[tuple[str, str]],
+    message: str = "",
 ) -> str:
     """Archived notes (transcript only), filtered by category through chips."""
     total = sum(counts.values())
@@ -346,10 +472,9 @@ def archive(
             f'<a class="chip{on}" href="/archive?category={quote(cat)}">'
             f"{escape(name)} ({count})</a>"
         )
-    cats = categories or []
-    items = "".join(_note(n, when, targets or [], cats) for n in notes) or "<p>Nothing here.</p>"
-    body = _header("Archive", None) + f"<p>{chips}</p>" + items
-    return _page("Archive", body, static_url)
+    body = f'{_said(message)}<div class="chips">{chips}</div>'
+    body += _notes(notes, when, targets, categories, "/archive")
+    return page(cfg, "Archive", body, "/archive")
 
 
 def _field(name: str, text: str, value: str, kind: str = "text") -> str:
@@ -403,7 +528,6 @@ def settings(cfg: Config, message: str = "", error: str = "") -> str:
         + _field("task_keywords", "Words for tasks", ", ".join(cfg.task_keywords))
     )
     body = f"""
-<header><h1>Settings</h1><a href="/">Notes</a></header>
 {who}{said}
 <h2>Watch</h2>
 <p>In the Connect IQ app on the phone, open Voice Notes → Settings and enter:</p>
@@ -416,5 +540,6 @@ so keep it private.</p>
 {_google(cfg)}
 <h2>Sending notes on</h2>
 <p>A note that starts with one of the words goes there by itself. Separate words with commas.</p>
-<form class="settings" method="post" action="/settings">{fields}<button>Save</button></form>"""
-    return _page("Settings", body, cfg.public_static_url)
+<form class="settings" method="post" action="/settings">{fields}
+<button class="main">Save</button></form>"""
+    return page(cfg, "Settings", body, "/settings")
