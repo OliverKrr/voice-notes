@@ -13,5 +13,7 @@ them, and a server-rendered page lists them. `README.md` holds the API and the s
 - The page lives behind a reverse proxy under a path prefix. Write links root-absolute
   (`href="/..."`, `action="/..."`, `src="/..."`) and never build URLs in script from
   `location`; the proxy rewrites HTML attributes, not JavaScript (the recorder takes its base from its form's `action`).
+- The page speaks English and German: the code holds the English text in `t()` (scripts: `say()`),
+  `i18n.py` the German. `tests/test_i18n.py` fails on a missing or unused pair.
 - No secret has a default. The deployment (Docker Compose on the Pi) provides them; this repo
   holds code only, no notes and no keys.

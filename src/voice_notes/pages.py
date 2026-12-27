@@ -1,11 +1,13 @@
 """Server-rendered HTML. No build step; one small script for the share button."""
 
+import json
 from collections.abc import Callable
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
 from .config import Config
+from .i18n import LANG, NAMES, SCRIPT, t
 from .store import DONE, FAILED, Note
 
 STYLE = (
@@ -56,7 +58,8 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
   var mr, chunks, started, timer, pending = null;
   var clock = function () {
     var s = Math.round((Date.now() - started) / 1000);
-    out.textContent = 'Recording ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    out.textContent = say('Recording ') + Math.floor(s / 60) + ':' +
+      String(s % 60).padStart(2, '0');
   };
   btn.addEventListener('click', async function (e) {
     e.preventDefault();
@@ -64,7 +67,7 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
     if (mr && mr.state === 'recording') { mr.stop(); return; }
     var stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (err) { out.textContent = 'Microphone blocked: ' + err.message; return; }
+    catch (err) { out.textContent = say('Microphone blocked: ') + err.message; return; }
     var type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus']
       .find(function (t) { return MediaRecorder.isTypeSupported(t); }) || '';
     mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 24000 } : {});
@@ -78,7 +81,7 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
     };
     mr.start(1000);
     started = Date.now();
-    btn.textContent = 'Stop';
+    btn.textContent = say('Stop');
     btn.classList.add('danger');
     clock();
     timer = setInterval(clock, 500);
@@ -90,7 +93,7 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
     var id = 'web' + Math.floor(started / 1000) + '-' + Math.floor(Math.random() * 100000);
     var size = 60 * 1024, total = Math.max(1, Math.ceil(blob.size / size));
     for (var i = 0; i < total; i++) {
-      out.textContent = 'Uploading ' + (i + 1) + '/' + total;
+      out.textContent = say('Uploading ') + (i + 1) + '/' + total;
       var url = base + '/notes/' + id + '/parts/' + i + '?total=' + total + '&recorded=' +
         Math.floor(started / 1000) + '&duration=' + dur + '&fmt=' + fmt;
       for (var attempt = 0; ; attempt++) {
@@ -104,9 +107,10 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
             await new Promise(function (res) { setTimeout(res, 1500); });
             continue;
           }
-          out.textContent = 'Upload failed (' + err.message + '); the recording is kept here.';
+          out.textContent = say('Upload failed (') + err.message +
+            say('); the recording is kept here.');
           pending = { blob: blob, dur: dur };
-          btn.textContent = 'Retry upload';
+          btn.textContent = say('Retry upload');
           btn.disabled = false;
           return;
         }
@@ -115,7 +119,7 @@ if (rec && window.MediaRecorder && navigator.mediaDevices) {
     location.reload();
   }
 } else if (rec) {
-  rec.querySelector('.status').textContent = 'This browser cannot record audio.';
+  rec.querySelector('.status').textContent = say('This browser cannot record audio.');
   rec.querySelector('button').hidden = true;
 }
 // While a note is transcribing, refresh now and then, unless someone is typing or recording.
@@ -139,8 +143,8 @@ if (bulk && pick) {
   var count = bulk.querySelector('.count'), all = bulk.querySelector('[data-all]');
   var update = function () {
     var n = boxes.filter(function (b) { return b.checked; }).length;
-    count.textContent = n + ' selected';
-    all.textContent = n === boxes.length ? 'None' : 'All';
+    count.textContent = n + say(' selected');
+    all.textContent = say(n === boxes.length ? 'None' : 'All');
     bulk.querySelectorAll('button[name=action], [data-text]').forEach(function (b) {
       b.disabled = !n;
     });
@@ -154,7 +158,7 @@ if (bulk && pick) {
   pick.addEventListener('click', function () { mode(true); });
   bulk.querySelector('[data-cancel]').addEventListener('click', function () { mode(false); });
   all.addEventListener('click', function () {
-    var on = all.textContent === 'All';
+    var on = all.textContent === say('All');
     boxes.forEach(function (b) { b.checked = on; });
     update();
   });
@@ -171,12 +175,15 @@ if (bulk && pick) {
   bulk.addEventListener('submit', function (e) {
     var n = update(), what = e.submitter && e.submitter.value;
     if (!n) { e.preventDefault(); return; }
-    var many = n + (n === 1 ? ' note' : ' notes');
-    var ask = { delete: 'Delete ' + many + ' with audio?',
-      archive: 'Archive ' + many + '? The audio is deleted, the text stays.',
-      send: 'Send ' + many + ' to "' + (bulk.elements.target
-        ? bulk.elements.target.selectedOptions[0].text : '') + '"?' }[what];
-    if (ask && !confirm(ask)) e.preventDefault();
+    var many = n + say(n === 1 ? ' note' : ' notes');
+    var ask = { delete: say('Delete # with audio?'),
+      archive: say('Archive #? The audio is deleted, the text stays.'),
+      send: say('Send # to "@"?') }[what];
+    if (!ask) return;
+    var to = bulk.elements.target ? bulk.elements.target.selectedOptions[0].text : '';
+    ask = ask.replace('#', function () { return many; });
+    ask = ask.replace('@', function () { return to; });
+    if (!confirm(ask)) e.preventDefault();
   });
   bulk.querySelector('[data-text]').addEventListener('click', async function () {
     var text = boxes.filter(function (b) { return b.checked; }).map(function (b) {
@@ -187,7 +194,7 @@ if (bulk && pick) {
       try { await navigator.share({ text: text }); } catch (e) { /* dismissed */ }
     } else {
       await navigator.clipboard.writeText(text);
-      count.textContent = 'Copied';
+      count.textContent = say('Copied');
     }
   });
 }
@@ -200,10 +207,12 @@ document.querySelectorAll('.note textarea').forEach(function (t) {
 """
 
 SHARE_JS = """
+var words = JSON.parse(document.body.dataset.words || '{}');
+function say(text) { return words[text] || text; }
 document.querySelectorAll('button[data-copy]').forEach(function (b) {
   b.addEventListener('click', async function () {
     await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
-    b.textContent = 'Copied';
+    b.textContent = say('Copied');
   });
 });
 document.querySelectorAll('button[data-share]').forEach(function (b) {
@@ -211,7 +220,7 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
   b.addEventListener('click', async function () {
     var card = b.closest('.note');
     var text = card.querySelector('textarea').value;
-    var data = { title: 'Voice note', text: text };
+    var data = { title: say('Voice note'), text: text };
     if (b.dataset.share === 'audio') {
       var blob = await (await fetch(card.querySelector('audio').src)).blob();
       var ext = blob.type.indexOf('webm') >= 0 ? '.webm' : '.ogg';
@@ -227,16 +236,16 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 def label(target: str) -> str:
     """A target as the page names it."""
     if target == "work":
-        return "Work mail"
+        return t("Work mail")
     if target.startswith("inbox:"):
-        return f"Inbox: {target.removeprefix('inbox:')}"
+        return t("Inbox: {name}", name=target.removeprefix("inbox:"))
     if target.startswith("hook:"):
         return target.removeprefix("hook:").capitalize()
     names = {
-        "note": "Just a note",
-        "private": "Private mail",
-        "calendar": "Calendar",
-        "task": "Task",
+        "note": t("Just a note"),
+        "private": t("Private mail"),
+        "calendar": t("Calendar"),
+        "task": t("Task"),
     }
     return names.get(target, target.capitalize())
 
@@ -253,16 +262,17 @@ def page(cfg: Config, title: str, body: str, here: str = "") -> str:
         else ""
     )
     places = "".join(
-        f'<a href="{path}"{' aria-current="page"' if path == here else ""}>{name}</a>'
+        f'<a href="{path}"{' aria-current="page"' if path == here else ""}>{t(name)}</a>'
         for path, name in (("/", "Notes"), ("/archive", "Archive"), ("/settings", "Settings"))
     )
     name = escape(cfg.app_name)
+    words = f' data-words="{escape(json.dumps(SCRIPT))}"' if LANG.get() == "de" else ""
     return (
-        '<!doctype html><html lang="en" data-app="notes"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{LANG.get()}" data-app="notes"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="theme-color" content="#0E1726">'
         f"{install}<title>{escape(title)} · {name}</title><style>{STYLE}</style></head>"
-        '<body><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
+        f'<body{words}><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
         f'<a href="/">{name}</a> <span>· {escape(title)}</span></h1><nav>{places}</nav></header>'
         f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}</script></body></html>"
     )
@@ -272,6 +282,10 @@ def _duration(s: int) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+ADDED = {
+    "calendar": "Added to the calendar: {what} {via}",
+    "task": "Added to tasks: {what} {via}",
+}
 VIA = {"keyword": "by keyword", "jev": "by Jev", "page": "from the page", "watch": "from the watch"}
 
 
@@ -280,6 +294,14 @@ def _options(choices: list[tuple[str, str]], selected: str = "") -> str:
         f'<option value="{escape(v)}"{" selected" if v == selected else ""}>{escape(lbl)}</option>'
         for v, lbl in choices
     )
+
+
+def _line(text: str) -> str:
+    return f'<p class="status">{escape(text)}</p>'
+
+
+def _problem(text: str, error: str) -> str:
+    return f'<p class="error">{escape(t(text, error=error))}</p>'
 
 
 def _note(
@@ -293,130 +315,144 @@ def _note(
     if n.status == DONE:
         status = ""
     elif n.status == FAILED:
-        status = f'<p class="error">Transcription failed: {escape(n.error)}</p>'
+        status = _problem("Transcription failed: {error}", n.error)
     else:
-        status = '<p class="status status-pending">Transcribing…</p>'
+        status = f'<p class="status status-pending">{t("Transcribing…")}</p>'
     retry = (
-        f'<form method="post" action="/notes/{nid}/retry"><button>Transcribe again</button></form>'
+        f'<form method="post" action="/notes/{nid}/retry">'
+        f"<button>{t('Transcribe again')}</button></form>"
         if n.status in (DONE, FAILED) and not archived
         else ""
     )
     archive = (
-        f'<form method="post" action="/notes/{nid}/archive"><button>Archive</button></form>'
+        f'<form method="post" action="/notes/{nid}/archive">'
+        f"<button>{t('Archive it')}</button></form>"
         if n.status in (DONE, FAILED) and not archived
         else ""
     )
-    via = f" {VIA[n.sent_via]}" if n.sent_via in VIA else ""
+    via = t(VIA[n.sent_via]) if n.sent_via in VIA else ""
     sent = ""
-    mailed = "Mailed to you (private)" if n.mailed_to == "private" else "Mailed to work"
     if n.mailed_at:
-        sent += f'<p class="status">{mailed} {escape(when(n.mailed_at))}{via}</p>'
-    if n.mail_error:
-        sent += f'<p class="error">Mail failed: {escape(n.mail_error)}</p>'
-    if n.filed_at:
-        sent += (
-            f'<p class="status">Filed to the {escape(n.filed_to)} inbox '
-            f"{escape(when(n.filed_at))}{via}</p>"
+        at = when(n.mailed_at)
+        sent += _line(
+            t("Mailed to you (private) {when} {via}", when=at, via=via)
+            if n.mailed_to == "private"
+            else t("Mailed to work {when} {via}", when=at, via=via)
         )
+    if n.mail_error:
+        sent += _problem("Mail failed: {error}", n.mail_error)
+    if n.filed_at:
+        text = "Filed to the {name} inbox {when} {via}"
+        sent += _line(t(text, name=n.filed_to, when=when(n.filed_at), via=via))
     if n.created_at:
-        kinds = {"calendar": "calendar", "task": "tasks"}
-        where = escape(kinds.get(n.created_kind, n.created_kind.removeprefix("hook:")))
-        what = escape(" ".join(x for x in (n.created_when, n.created_title) if x))
+        what = " ".join(x for x in (n.created_when, n.created_title) if x)
+        text = ADDED.get(n.created_kind, "Added to {name}: {what} {via}")
+        text = t(text, name=n.created_kind.removeprefix("hook:"), what=what, via=via)
         link = (
-            f' <a href="{escape(n.created_link)}" target="_blank" rel="noopener">open</a>'
+            f' <a href="{escape(n.created_link)}" target="_blank" rel="noopener">{t("open")}</a>'
             if n.created_link.startswith("https://")
             else ""
         )
-        sent += f'<p class="status">Added to {where}: {what}{via}{link}</p>'
+        sent += f'<p class="status">{escape(text)}{link}</p>'
     if n.create_error:
-        sent += f'<p class="error">Adding it failed: {escape(n.create_error)}</p>'
+        sent += _problem("Adding it failed: {error}", n.create_error)
     if archived:
-        sent += f'<p class="status">Archived {escape(when(n.archived_at))}; audio deleted</p>'
+        sent += _line(t("Archived {when}; audio deleted", when=when(n.archived_at)))
 
     if n.file_error:
-        sent += f'<p class="error">Filing to an inbox failed: {escape(n.file_error)}</p>'
+        sent += _problem("Filing to an inbox failed: {error}", n.file_error)
     if n.jev_target:
         sent += (
             f'<p class="status">Jev: {escape(label(n.jev_target))} '
             f"({round(n.jev_confidence * 100)} %)</p>"
         )
     if n.jev_error:
-        sent += f'<p class="error">Jev failed: {escape(n.jev_error)}</p>'
+        sent += _problem("Jev failed: {error}", n.jev_error)
     send = (
         f'<form method="post" action="/notes/{nid}/send">'
-        f'<select name="target" aria-label="Send to">{_options(targets)}</select> '
-        "<button>Send</button></form>"
+        f'<select name="target" aria-label="{t("Send to")}">{_options(targets)}</select> '
+        f"<button>{t('Send')}</button></form>"
         if targets and n.status in (DONE, FAILED) and n.transcript
         else ""
     )
-    choices = [("", "No category")] + categories
+    choices = [("", t("No category"))] + categories
     if n.category and n.category not in dict(categories):
         choices.append((n.category, label(n.category)))
     category = (
         f'<form method="post" action="/notes/{nid}/category">'
-        f'<select name="category" aria-label="Category">{_options(choices, n.category)}</select> '
-        "<button>Set</button></form>"
+        f'<select name="category" aria-label="{t("Category")}">'
+        f"{_options(choices, n.category)}</select> "
+        f"<button>{t('Set')}</button></form>"
         if categories and n.status in (DONE, FAILED)
         else ""
     )
     share_audio = (
-        "" if archived else '<button type="button" data-share="audio">Share with audio</button>'
+        ""
+        if archived
+        else f'<button type="button" data-share="audio">{t("Share with audio")}</button>'
     )
     audio = "" if archived else f'<audio controls preload="none" src="/notes/{nid}/audio"></audio>'
     open_ = " open" if n.status == FAILED else ""
     return f"""
 <section class="card note" id="{nid}">
   <div class="meta muted"><label><input type="checkbox" name="ids" value="{nid}" form="bulk"
-    aria-label="Select this note"></label><span class="when">{escape(when(n.recorded_at))}</span>
+    aria-label="{t("Select this note")}"></label>
+    <span class="when">{escape(when(n.recorded_at))}</span>
     <span>{_duration(n.duration_s)}</span></div>
-  <p class="short">{escape(n.transcript[:200] or "No text")}</p>
+  <p class="short">{escape(n.transcript[:200] or t("No text"))}</p>
   {audio}
   {status}{sent}
   <form method="post" action="/notes/{nid}/transcript">
-    <textarea name="transcript" aria-label="Transcript">{escape(n.transcript)}</textarea>
-    <div class="row"><button data-save>Save</button>
-      <button type="button" data-share="text">Share</button></div>
+    <textarea name="transcript" aria-label="{t("Transcript")}">{escape(n.transcript)}</textarea>
+    <div class="row"><button data-save>{t("Save")}</button>
+      <button type="button" data-share="text">{t("Share")}</button></div>
   </form>
-  <details{open_}><summary>More</summary>
+  <details{open_}><summary>{t("More")}</summary>
     {send}{category}
     <div class="row">{share_audio}{retry}{archive}
     <form method="post" action="/notes/{nid}/delete"
-      onsubmit="return confirm('Delete this note and its audio?')">
-      <button class="danger">Delete</button></form></div></details>
+      onsubmit="return confirm('{t("Delete this note and its audio?")}')">
+      <button class="danger">{t("Delete")}</button></form></div></details>
 </section>"""
 
 
 def _bulk(targets: list[tuple[str, str]], categories: list[tuple[str, str]], here: str) -> str:
     """The bar for several selected notes; the cards' checkboxes belong to this form."""
     send = (
-        f'<div class="row"><select name="target" aria-label="Send to">{_options(targets)}</select>'
-        '<button name="action" value="send">Send</button></div>'
+        f'<div class="row"><select name="target" aria-label="{t("Send to")}">'
+        f"{_options(targets)}</select>"
+        f'<button name="action" value="send">{t("Send")}</button></div>'
         if targets
         else ""
     )
-    choices = [("", "No category"), *categories]
+    choices = [("", t("No category")), *categories]
     category = (
-        '<div class="row"><select name="category" aria-label="Category">'
-        f'{_options(choices)}</select><button name="action" value="category">Set</button></div>'
+        f'<div class="row"><select name="category" aria-label="{t("Category")}">'
+        f"{_options(choices)}</select>"
+        f'<button name="action" value="category">{t("Set")}</button></div>'
         if categories
         else ""
     )
-    archive = '<button name="action" value="archive">Archive</button>' if here == "/" else ""
+    archive = (
+        f'<button name="action" value="archive">{t("Archive it")}</button>' if here == "/" else ""
+    )
     return (
         '<form id="bulk" method="post" action="/notes/bulk">'
         f'<input type="hidden" name="page" value="{here}">'
-        '<div class="row"><strong class="count grow">0 selected</strong>'
-        '<button type="button" class="quiet" data-all>All</button>'
-        '<button type="button" class="quiet" data-cancel>Cancel</button></div>'
+        f'<div class="row"><strong class="count grow">{t("{n} selected", n=0)}</strong>'
+        f'<button type="button" class="quiet" data-all>{t("All")}</button>'
+        f'<button type="button" class="quiet" data-cancel>{t("Cancel")}</button></div>'
         f'{send}{category}<div class="row">{archive}'
-        '<button type="button" data-text>Share text</button>'
-        '<button class="danger" name="action" value="delete">Delete</button></div></form>'
+        f'<button type="button" data-text>{t("Share text")}</button>'
+        f'<button class="danger" name="action" value="delete">{t("Delete")}</button></div></form>'
     )
 
 
-PICK = (
-    '<div class="tools"><button type="button" class="quiet" id="pick" hidden>Select</button></div>'
-)
+def _pick() -> str:
+    return (
+        '<div class="tools"><button type="button" class="quiet" id="pick" hidden>'
+        f"{t('Select')}</button></div>"
+    )
 
 
 def _notes(
@@ -427,9 +463,9 @@ def _notes(
     here: str,
 ) -> str:
     if not notes:
-        return '<p class="card">Nothing here.</p>'
+        return f'<p class="card">{t("Nothing here.")}</p>'
     items = "".join(_note(n, when, targets, categories) for n in notes)
-    return PICK + items + _bulk(targets, categories, here)
+    return _pick() + items + _bulk(targets, categories, here)
 
 
 def _said(message: str) -> str:
@@ -446,10 +482,10 @@ def index(
 ) -> str:
     recorder = (
         '<form class="card recorder" id="rec" method="post" action="/notes/new/parts">'
-        '<button class="main">Record</button> <span class="status"></span></form>'
+        f'<button class="main">{t("Record")}</button> <span class="status"></span></form>'
     )
     body = _said(message) + recorder + _notes(notes, when, targets, categories, "/")
-    return page(cfg, "Notes", body, "/")
+    return page(cfg, t("Notes"), body, "/")
 
 
 def archive(
@@ -464,17 +500,18 @@ def archive(
 ) -> str:
     """Archived notes (transcript only), filtered by category through chips."""
     total = sum(counts.values())
-    chips = f'<a class="chip{" on" if current is None else ""}" href="/archive">All ({total})</a>'
+    chips = f'<a class="chip{" on" if current is None else ""}" href="/archive">'
+    chips += f"{t('All ({n})', n=total)}</a>"
     for cat, count in sorted(counts.items(), key=lambda kv: label(kv[0]).lower()):
         on = " on" if cat == current else ""
-        name = label(cat) if cat else "No category"
+        name = label(cat) if cat else t("No category")
         chips += (
             f'<a class="chip{on}" href="/archive?category={quote(cat)}">'
             f"{escape(name)} ({count})</a>"
         )
     body = f'{_said(message)}<div class="chips">{chips}</div>'
     body += _notes(notes, when, targets, categories, "/archive")
-    return page(cfg, "Archive", body, "/archive")
+    return page(cfg, t("Archive"), body, "/archive")
 
 
 def _field(name: str, text: str, value: str, kind: str = "text") -> str:
@@ -493,53 +530,65 @@ UNLINKED = (
 def _google(cfg: Config) -> str:
     if cfg.google_linked:
         allowed = {
-            "calendar": cfg.can_calendar,
-            "tasks": cfg.can_tasks,
-            "sending mail": cfg.can_gmail,
+            t("calendar"): cfg.can_calendar,
+            t("tasks"): cfg.can_tasks,
+            t("sending mail"): cfg.can_gmail,
         }
-        state = f"<p>Linked: {', '.join(k for k, on in allowed.items() if on)}.</p>"
+        state = (
+            f"<p>{t('Linked: {what}.', what=', '.join(k for k, on in allowed.items() if on))}</p>"
+        )
         off = (
             '<form method="post" action="/google/disconnect" '
-            "onsubmit=\"return confirm('Unlink Google?')\">"
-            '<button class="danger">Unlink</button></form>'
+            f"onsubmit=\"return confirm('{t('Unlink Google?')}')\">"
+            f'<button class="danger">{t("Unlink")}</button></form>'
         )
     else:
-        state = "<p>Not linked. Notes cannot become calendar entries, tasks or mails yet.</p>"
+        none = t("Not linked. Notes cannot become calendar entries, tasks or mails yet.")
+        state = f"<p>{none}</p>"
         off = ""
     link = (
         '<form method="post" action="/google/connect"><button>'
-        f"{'Link again' if cfg.google_linked else 'Link Google account'}</button></form>"
+        f"{t('Link again') if cfg.google_linked else t('Link Google account')}</button></form>"
         if cfg.can_link_google
         else ""
     )
-    return f'<h2>Google account</h2>{state}<div class="row">{link}{off}</div>'
+    return f'<h2>{t("Google account")}</h2>{state}<div class="row">{link}{off}</div>'
 
 
-def settings(cfg: Config, message: str = "", error: str = "") -> str:
-    who = f"<p>Signed in as {escape(cfg.user_email)}.</p>" if cfg.user_email else ""
+def settings(cfg: Config, lang: str = "", message: str = "", error: str = "") -> str:
+    who = escape(t("Signed in as {email}.", email=cfg.user_email)) if cfg.user_email else ""
+    langs = _options([("", t("Same as the device")), *((k, v) for k, v in NAMES.items())], lang)
     said = f'<p class="status">{escape(message)}</p>' if message else ""
     said += f'<p class="error">{escape(error)}</p>' if error else ""
     fields = (
-        _field("work_mail_to", "Work mail address", cfg.work_mail_to, "email")
-        + _field("private_mail_to", "Private mail address", cfg.private_mail_to, "email")
-        + _field("work_keywords", "Words for work mail", ", ".join(cfg.work_keywords))
-        + _field("private_keywords", "Words for private mail", ", ".join(cfg.private_keywords))
-        + _field("calendar_keywords", "Words for the calendar", ", ".join(cfg.calendar_keywords))
-        + _field("task_keywords", "Words for tasks", ", ".join(cfg.task_keywords))
+        _field("work_mail_to", t("Work mail address"), cfg.work_mail_to, "email")
+        + _field("private_mail_to", t("Private mail address"), cfg.private_mail_to, "email")
+        + _field("work_keywords", t("Words for work mail"), ", ".join(cfg.work_keywords))
+        + _field("private_keywords", t("Words for private mail"), ", ".join(cfg.private_keywords))
+        + _field("calendar_keywords", t("Words for the calendar"), ", ".join(cfg.calendar_keywords))
+        + _field("task_keywords", t("Words for tasks"), ", ".join(cfg.task_keywords))
+    )
+    keep = t(
+        "The token uploads notes and reads them through {path}, so keep it private.",
+        path="<code>/api/notes</code>",
+    )
+    how = t(
+        "A note that starts with one of the words goes there by itself. Separate words with commas."
     )
     body = f"""
-{who}{said}
-<h2>Watch</h2>
-<p>In the Connect IQ app on the phone, open Voice Notes → Settings and enter:</p>
-<p>Upload URL <button type="button" data-copy="url">Copy</button><br>
+{said}<p>{who}</p>
+<form method="post" action="/language"><p><label>{t("Language")}<br>
+<select name="lang">{langs}</select></label></p><button>{t("Save")}</button></form>
+<h2>{t("Watch")}</h2>
+<p>{t("In the Connect IQ app on the phone, open Voice Notes → Settings and enter:")}</p>
+<p>Upload URL <button type="button" data-copy="url">{t("Copy")}</button><br>
 <code id="url">{escape(cfg.public_upload_url)}</code></p>
-<p>Upload token <button type="button" data-copy="token">Copy</button><br>
+<p>Upload token <button type="button" data-copy="token">{t("Copy")}</button><br>
 <code id="token">{escape(cfg.upload_token)}</code></p>
-<p>The token uploads notes and reads them through <code>/api/notes</code>,
-so keep it private.</p>
+<p>{keep}</p>
 {_google(cfg)}
-<h2>Sending notes on</h2>
-<p>A note that starts with one of the words goes there by itself. Separate words with commas.</p>
+<h2>{t("Sending notes on")}</h2>
+<p>{how}</p>
 <form class="settings" method="post" action="/settings">{fields}
-<button class="main">Save</button></form>"""
-    return page(cfg, "Settings", body, "/settings")
+<button class="main">{t("Save")}</button></form>"""
+    return page(cfg, t("Settings"), body, "/settings")

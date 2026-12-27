@@ -1,0 +1,165 @@
+"""English and German. The code holds the English text, DE its translation."""
+
+from contextvars import ContextVar
+
+NAMES = {"en": "English", "de": "Deutsch"}
+LANG: ContextVar[str] = ContextVar("lang", default="en")
+
+DE = {
+    # frame
+    "Notes": "Notizen",
+    "Archive": "Archiv",
+    "Settings": "Einstellungen",
+    # targets and categories
+    "Work mail": "Arbeitsmail",
+    "Private mail": "Private Mail",
+    "Inbox: {name}": "Eingang: {name}",
+    "Just a note": "Nur eine Notiz",
+    "Calendar": "Kalender",
+    "Task": "Aufgabe",
+    "No category": "Ohne Kategorie",
+    # one note
+    "by keyword": "über ein Stichwort",
+    "by Jev": "durch Jev",
+    "from the page": "von der Seite aus",
+    "from the watch": "von der Uhr aus",
+    "Transcription failed: {error}": "Umschrift fehlgeschlagen: {error}",
+    "Transcribing…": "Wird umgeschrieben …",
+    "Transcribe again": "Neu umschreiben",
+    "Mailed to you (private) {when} {via}": "Privat gemailt {when} {via}",
+    "Mailed to work {when} {via}": "An die Arbeit gemailt {when} {via}",
+    "Mail failed: {error}": "Mail fehlgeschlagen: {error}",
+    "Filed to the {name} inbox {when} {via}": "In den Eingang {name} gelegt {when} {via}",
+    "Added to the calendar: {what} {via}": "Im Kalender eingetragen: {what} {via}",
+    "Added to tasks: {what} {via}": "Als Aufgabe eingetragen: {what} {via}",
+    "Added to {name}: {what} {via}": "Bei {name} eingetragen: {what} {via}",
+    "open": "öffnen",
+    "Adding it failed: {error}": "Eintragen fehlgeschlagen: {error}",
+    "Archived {when}; audio deleted": "Archiviert {when}; Aufnahme gelöscht",
+    "Filing to an inbox failed: {error}": "Ablegen im Eingang fehlgeschlagen: {error}",
+    "Jev failed: {error}": "Jev fehlgeschlagen: {error}",
+    "Send to": "Senden an",
+    "Send": "Senden",
+    "Category": "Kategorie",
+    "Set": "Setzen",
+    "Share": "Teilen",
+    "Share with audio": "Mit Aufnahme teilen",
+    "Share text": "Text teilen",
+    "Select this note": "Diese Notiz auswählen",
+    "No text": "Kein Text",
+    "Transcript": "Text",
+    "Save": "Speichern",
+    "More": "Mehr",
+    "Archive it": "Archivieren",
+    "Delete": "Löschen",
+    "Delete this note and its audio?": "Diese Notiz mit Aufnahme löschen?",
+    # several notes
+    "Select": "Auswählen",
+    "{n} selected": "{n} ausgewählt",
+    "All": "Alle",
+    "Cancel": "Abbrechen",
+    "Nothing here.": "Nichts da.",
+    "Record": "Aufnehmen",
+    "All ({n})": "Alle ({n})",
+    "1 note archived.": "1 Notiz archiviert.",
+    "{n} notes archived.": "{n} Notizen archiviert.",
+    "1 note deleted.": "1 Notiz gelöscht.",
+    "{n} notes deleted.": "{n} Notizen gelöscht.",
+    "1 note sent.": "1 Notiz gesendet.",
+    "{n} notes sent.": "{n} Notizen gesendet.",
+    "1 note changed.": "1 Notiz geändert.",
+    "{n} notes changed.": "{n} Notizen geändert.",
+    "{n} notes on their way; reload in a moment.": "{n} Notizen sind unterwegs; lade gleich neu.",
+    "{n} could not be, see there.": "Bei {n} ging es nicht, sieh dort nach.",
+    # weekdays
+    "Mon": "Mo",
+    "Tue": "Di",
+    "Wed": "Mi",
+    "Thu": "Do",
+    "Fri": "Fr",
+    "Sat": "Sa",
+    "Sun": "So",
+    # settings
+    "Signed in as {email}.": "Angemeldet als {email}.",
+    "Language": "Sprache",
+    "Same as the device": "Wie das Gerät",
+    "Saved.": "Gespeichert.",
+    "Google is linked.": "Google ist verknüpft.",
+    "Unlinked here. To withdraw the access at Google too, remove it on "
+    "myaccount.google.com/connections.": "Hier getrennt. Um den Zugriff auch bei Google zu "
+    "entziehen, entferne ihn auf myaccount.google.com/connections.",
+    "calendar": "Kalender",
+    "tasks": "Aufgaben",
+    "sending mail": "Mails senden",
+    "Linked: {what}.": "Verknüpft: {what}.",
+    "Not linked. Notes cannot become calendar entries, tasks or mails yet.": "Nicht verknüpft. "
+    "Notizen können noch keine Termine, Aufgaben oder Mails werden.",
+    "Unlink Google?": "Google trennen?",
+    "Unlink": "Trennen",
+    "Link again": "Neu verknüpfen",
+    "Link Google account": "Google-Konto verknüpfen",
+    "Google account": "Google-Konto",
+    "Work mail address": "Mailadresse Arbeit",
+    "Private mail address": "Mailadresse privat",
+    "Words for work mail": "Wörter für Arbeitsmail",
+    "Words for private mail": "Wörter für private Mail",
+    "Words for the calendar": "Wörter für den Kalender",
+    "Words for tasks": "Wörter für Aufgaben",
+    "Watch": "Uhr",
+    "In the Connect IQ app on the phone, open Voice Notes → Settings and enter:": "Öffne in der "
+    "Connect-IQ-App auf dem Handy Voice Notes → Einstellungen und trage ein:",
+    "Copy": "Kopieren",
+    "The token uploads notes and reads them through {path}, so keep it private.": "Mit dem Token "
+    "lassen sich Notizen hochladen und über {path} lesen. Gib es nicht weiter.",
+    "Sending notes on": "Notizen weiterleiten",
+    "A note that starts with one of the words goes there by itself. Separate words with commas.": (
+        "Eine Notiz, die mit einem der Wörter beginnt, geht von selbst dorthin. Trenne die Wörter "
+        "mit Kommas."
+    ),
+    "not a mail address: {text}": "keine Mailadresse: {text}",
+    "this sign-in has expired, start it again": "diese Anmeldung ist abgelaufen, starte sie neu",
+    "Google was not linked": "Google wurde nicht verknüpft",
+    "Google refused the sign-in (HTTP {code})": "Google hat die Anmeldung abgelehnt (HTTP {code})",
+    "Google granted nothing; tick the boxes on its page": "Google hat nichts erlaubt; setze dort "
+    "die Häkchen",
+}
+
+# What the scripts in pages.py say; the page hands it over.
+SCRIPT = {
+    "Recording ": "Aufnahme ",
+    "Microphone blocked: ": "Mikrofon gesperrt: ",
+    "Stop": "Fertig",
+    "Uploading ": "Wird hochgeladen ",
+    "Upload failed (": "Hochladen fehlgeschlagen (",
+    "); the recording is kept here.": "); die Aufnahme bleibt hier.",
+    "Retry upload": "Nochmal hochladen",
+    "This browser cannot record audio.": "Dieser Browser kann nicht aufnehmen.",
+    " selected": " ausgewählt",
+    "None": "Keine",
+    "All": "Alle",
+    " note": " Notiz",
+    " notes": " Notizen",
+    "Delete # with audio?": "# mit Aufnahme löschen?",
+    "Archive #? The audio is deleted, the text stays.": "# archivieren? Die Aufnahme wird gelöscht, "
+    "der Text bleibt.",
+    'Send # to "@"?': '# an "@" senden?',
+    "Copied": "Kopiert",
+    "Voice note": "Sprachnotiz",
+}
+
+
+def t(text: str, /, **values) -> str:
+    """The text in the reader's language, with {names} filled in."""
+    if LANG.get() == "de":
+        text = DE.get(text, text)
+    return text.format(**values).strip() if values else text
+
+
+def choose(saved: str, accepted: str) -> str:
+    """The person's own choice, else the first language their browser asks for that we have."""
+    if saved in NAMES:
+        return saved
+    for part in accepted.lower().split(","):
+        if (code := part.split(";")[0].strip()[:2]) in NAMES:
+            return code
+    return "en"

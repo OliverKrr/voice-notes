@@ -105,6 +105,9 @@ for the watch app's settings, and changes the mail recipients, the keywords and 
 MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
 part logic as the API, behind the proxy instead of the token.
 
+The page speaks English and German: the browser's language decides, unless the person picks one
+under Settings.
+
 ## Sending notes on: work mail and space inboxes
 
 A note addressed by a keyword near its start, after at most five filler words ("Arbeit: …",
@@ -125,7 +128,7 @@ any target, and the page shows where a note went or why it failed.
   (`NOTES_EXTRACT_MODEL`, same key) reads title and time, or title and due date, out of the
   transcript (`src/voice_notes/extract.py`); relative dates count from the recording time. The
   event (60 min unless a duration is said) or task is created with the transcript as its
-  description (`src/voice_notes/google.py`), and the page shows "Added to calendar: Fri 10.10.
+  description (`src/voice_notes/google.py`), and the page shows "Added to the calendar: Fri 10.10.
   10:00 Zahnarzt" with a link. A calendar note without a resolvable date is not created; it stays
   on the front page with "no time found". The refresh token comes from a one-time installed-app
   sign-in with the scopes `calendar.events` and `tasks`.

@@ -19,12 +19,23 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import connect, pages
 from .config import Config
+from .i18n import LANG, choose, t
 from .store import DONE, FAILED, FORMATS, NOTE_ID, Store, StoreError
 from .tenants import SettingsError, Tenant, Tenants
 from .transcribe import Worker
 
 # A space name a watch may address a note to (?target=coach), as NOTES_INBOXES spells them.
 TARGET = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DID = {
+    "archive": ("1 note archived.", "{n} notes archived."),
+    "delete": ("1 note deleted.", "{n} notes deleted."),
+    "send": ("1 note sent.", "{n} notes sent."),
+    "category": ("1 note changed.", "{n} notes changed."),
+    "sending": ("{n} notes on their way; reload in a moment.",) * 2,
+}
 
 
 def create_app(
@@ -45,6 +56,14 @@ def create_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cfg = cfg
+
+    @app.middleware("http")
+    async def speak(request: Request, call_next):
+        # Only the language; whether the header may be believed is from_proxy's to decide.
+        email = request.headers.get(cfg.user_header, "") if cfg.user_header else ""
+        saved = tenants.language(email.strip().lower())
+        LANG.set(choose(saved, request.headers.get("accept-language", "")))
+        return await call_next(request)
 
     def from_token(request: Request) -> Tenant:
         """The person whose upload token the watch sent."""
@@ -189,7 +208,8 @@ def create_app(
     # ---- web page ----
 
     def when(ts: int) -> str:
-        return datetime.fromtimestamp(ts, tz).strftime("%a %d.%m.%Y %H:%M")
+        at = datetime.fromtimestamp(ts, tz)
+        return f"{t(DAYS[at.weekday()])} {at:%d.%m.%Y %H:%M}"
 
     def choices(me: Tenant) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         targets = [(r.target, pages.label(r.target)) for r in me.worker.routes()]
@@ -201,16 +221,9 @@ def create_app(
         m = re.fullmatch(r"(archive|delete|send|sending|category)-(\d{1,4})-(\d{1,4})", done)
         if not m:
             return ""
-        words = {
-            "archive": "archived",
-            "delete": "deleted",
-            "send": "sent",
-            "sending": "on their way; reload in a moment",
-            "category": "changed",
-        }
         n, left = int(m[2]), int(m[3])
-        text = f"{n} {'note' if n == 1 else 'notes'} {words[m[1]]}."
-        return f"{text} {left} could not be, see there." if left else text
+        text = t(DID[m[1]][n != 1], n=n)
+        return f"{text} {t('{n} could not be, see there.', n=left)}" if left else text
 
     @app.get("/", response_class=HTMLResponse)
     def index(me: Me, done: str = "") -> str:
@@ -273,8 +286,17 @@ def create_app(
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings(me: Me, said: str = "") -> str:
-        messages = {"saved": "Saved.", "linked": "Google is linked.", "unlinked": pages.UNLINKED}
-        return pages.settings(me.cfg, messages.get(said, ""))
+        messages = {
+            "saved": t("Saved."),
+            "linked": t("Google is linked."),
+            "unlinked": t(pages.UNLINKED),
+        }
+        return pages.settings(me.cfg, tenants.language(me.email), messages.get(said, ""))
+
+    @app.post("/language")
+    def language(me: Me, lang: Annotated[Literal["", "de", "en"], Form()] = "") -> RedirectResponse:
+        tenants.set_language(me, lang)
+        return RedirectResponse("/settings", status_code=303)
 
     @app.post("/settings", response_model=None)
     async def save_settings(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
@@ -282,7 +304,9 @@ def create_app(
         try:
             tenants.save_settings(me, form)
         except SettingsError as e:
-            return HTMLResponse(pages.settings(me.cfg, error=str(e)), status_code=400)
+            return HTMLResponse(
+                pages.settings(me.cfg, tenants.language(me.email), error=str(e)), status_code=400
+            )
         return RedirectResponse("/settings?said=saved", status_code=303)
 
     @app.post("/google/connect")
@@ -297,7 +321,9 @@ def create_app(
         try:
             token, scopes = connect.finish(me.cfg, me.pending, state, code)
         except (connect.ConnectError, httpx.HTTPError) as e:
-            return HTMLResponse(pages.settings(me.cfg, error=str(e)), status_code=400)
+            return HTMLResponse(
+                pages.settings(me.cfg, tenants.language(me.email), error=str(e)), status_code=400
+            )
         tenants.link_google(me, token, scopes)
         return RedirectResponse("/settings?said=linked", status_code=303)
 

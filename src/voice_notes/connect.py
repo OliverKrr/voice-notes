@@ -13,6 +13,7 @@ import httpx
 
 from .config import CALENDAR_SCOPE, GMAIL_SCOPE, TASKS_SCOPE, Config
 from .google import TOKEN_URL
+from .i18n import t
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 SCOPES = (CALENDAR_SCOPE, TASKS_SCOPE, GMAIL_SCOPE)
@@ -53,9 +54,9 @@ def finish(
     """The refresh token and the scopes the person granted."""
     verifier, until = pending.pop(state, ("", 0.0))
     if not verifier or until < time.time():
-        raise ConnectError("this sign-in has expired, start it again")
+        raise ConnectError(t("this sign-in has expired, start it again"))
     if not code:
-        raise ConnectError("Google was not linked")
+        raise ConnectError(t("Google was not linked"))
     r = httpx.post(
         TOKEN_URL,
         data={
@@ -69,10 +70,10 @@ def finish(
         timeout=30,
     )
     if r.status_code != 200:
-        raise ConnectError(f"Google refused the sign-in (HTTP {r.status_code})")
+        raise ConnectError(t("Google refused the sign-in (HTTP {code})", code=r.status_code))
     body = r.json()
     token = body.get("refresh_token", "")
     scopes = tuple(s for s in body.get("scope", "").split() if s in SCOPES)
     if not token or not scopes:
-        raise ConnectError("Google granted nothing; tick the boxes on its page")
+        raise ConnectError(t("Google granted nothing; tick the boxes on its page"))
     return token, scopes

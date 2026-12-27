@@ -773,7 +773,7 @@ def test_calendar_keyword_creates_the_event(tmp_path):
     assert note.created_kind == "calendar" and note.created_at > 0 and note.archived_at > 0
     assert note.category == "calendar" and note.sent_via == "keyword"
     page = client.get("/archive", headers=PROXY).text
-    assert "Added to calendar: Fri 10.10. 10:00 Zahnarzt" in page
+    assert "Added to the calendar: Fri 10.10. 10:00 Zahnarzt" in page
     assert 'href="https://calendar.test/e1"' in page
     assert (
         client.get("/api/notes", headers=TOKEN).json()[0]["created_link"]

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .config import Config, words
+from .i18n import t as text
 from .store import Store
 from .transcribe import Worker
 
@@ -193,7 +194,7 @@ class Tenants:
         for k in MAIL_FIELDS:
             address = form.get(k, "").strip()
             if address and not EMAIL.fullmatch(address):
-                raise SettingsError(f"not a mail address: {address[:80]}")
+                raise SettingsError(text("not a mail address: {text}", text=address[:80]))
             values[k] = address
         for k in KEYWORD_FIELDS:
             values[k] = list(words(form.get(k, "")[:500]))
@@ -201,6 +202,17 @@ class Tenants:
             profile = _read(t.dir / "profile.json")
             _write(t.dir / "profile.json", profile | {"email": t.email, "settings": values})
             self._reload(t)
+
+    def language(self, email: str) -> str:
+        """What the person chose; empty means their device decides. Creates no tenant."""
+        with self._lock:
+            t = self._all.get(email)
+        return str(_read(t.dir / "profile.json").get("lang", "")) if t else ""
+
+    def set_language(self, t: Tenant, lang: str) -> None:
+        with self._lock:
+            path = t.dir / "profile.json"
+            _write(path, _read(path) | {"email": t.email, "lang": lang})
 
     def link_google(self, t: Tenant, refresh_token: str, scopes: tuple[str, ...]) -> None:
         with self._lock:
