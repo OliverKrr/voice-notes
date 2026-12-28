@@ -159,6 +159,11 @@ the note done.
 **Archive:** a note that went out (by keyword, Jev or the page's Send) moves to `/archive` and
 its audio is deleted; the transcript stays for good. "Archive" on the front page does the same by
 hand. The archive filters by category, and a note's category can be changed on either page.
+
+A category only sorts: it sends nothing. A note whose category names a place it never went to says "Not
+sent yet" with a button that sends it, and archiving it says so too. What went out carries a ✓ line
+with where, when and how.
+
 `GET /api/notes` lists front-page and archived notes alike, with `category`, `archived_at`,
 `sent_via` ("keyword", "jev", "page", "watch"), `jev_target` and `jev_confidence`.
 

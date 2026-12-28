@@ -83,3 +83,28 @@ def test_hook_spec_with_money_words():
     assert hooks.parse(spec, env) == {"books": BOOK}
     with pytest.raises(ValueError):
         hooks.parse(spec + "|x", env)
+
+
+def test_a_category_is_not_a_send_and_the_page_says_so(several):
+    """2026-12-28: two notes were categorised, archived and believed sent."""
+    client, t, log, _ = several
+    me = as_user(OTHER)
+
+    def post(what, **data):
+        r = client.post(f"/notes/n1/{what}", data=data, headers=me, follow_redirects=False)
+        return r.headers["location"]
+
+    def card(path, note="n1"):
+        page = client.get(path, headers=me).text
+        return page.split(f'id="{note}"')[1].split("</section>")[0]
+
+    assert "Kept here, sent nowhere" in card("/")
+    assert post("category", category="hook:books") == "/?done=category-1-0#n1"
+    assert "That sends nothing." in client.get("/?done=category-1-0", headers=me).text
+    waiting = card("/")
+    assert "Not sent yet" in waiting and "Archive without sending" in waiting and not log
+    assert post("archive") == "/?done=unsent-1-0"
+    assert "Not sent yet" in card("/archive") and not log
+    assert post("send", target="hook:books") == "/archive?done=send-1-0#n1"
+    sent = card("/archive")
+    assert "✓" in sent and "Not sent yet" not in sent and len(log) == 1

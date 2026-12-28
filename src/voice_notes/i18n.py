@@ -35,6 +35,12 @@ DE = {
     "Added to {name}: {what} {via}": "Bei {name} eingetragen: {what} {via}",
     "open": "öffnen",
     "Adding it failed: {error}": "Eintragen fehlgeschlagen: {error}",
+    "Not sent yet. Category: {name}": "Noch nicht gesendet. Kategorie: {name}",
+    "Send: {name}": "Senden: {name}",
+    "Kept here, sent nowhere": "Bleibt hier, nirgends hingeschickt",
+    "A category only sorts the note. Sending is the button above.": "Eine Kategorie sortiert die "
+    "Notiz nur. Gesendet wird mit dem Knopf darüber.",
+    "Archive without sending": "Archivieren ohne Senden",
     "Archived {when}; audio deleted": "Archiviert {when}; Aufnahme gelöscht",
     "Filing to an inbox failed: {error}": "Ablegen im Eingang fehlgeschlagen: {error}",
     "Jev failed: {error}": "Jev fehlgeschlagen: {error}",
@@ -67,8 +73,12 @@ DE = {
     "{n} notes deleted.": "{n} Notizen gelöscht.",
     "1 note sent.": "1 Notiz gesendet.",
     "{n} notes sent.": "{n} Notizen gesendet.",
-    "1 note changed.": "1 Notiz geändert.",
-    "{n} notes changed.": "{n} Notizen geändert.",
+    "1 note archived, not sent.": "1 Notiz archiviert, nicht gesendet.",
+    "{n} notes archived, not sent.": "{n} Notizen archiviert, nicht gesendet.",
+    "Category set for 1 note. That sends nothing.": "Kategorie für 1 Notiz gesetzt. Das sendet "
+    "nichts.",
+    "Category set for {n} notes. That sends nothing.": "Kategorie für {n} Notizen gesetzt. Das "
+    "sendet nichts.",
     "{n} notes on their way; reload in a moment.": "{n} Notizen sind unterwegs; lade gleich neu.",
     "{n} could not be, see there.": "Bei {n} ging es nicht, sieh dort nach.",
     # weekdays
@@ -142,6 +152,7 @@ SCRIPT = {
     "Delete # with audio?": "# mit Aufnahme löschen?",
     "Archive #? The audio is deleted, the text stays.": "# archivieren? Die Aufnahme wird gelöscht, "
     "der Text bleibt.",
+    "Not sent yet: ": "Noch nicht gesendet: ",
     'Send # to "@"?': '# an "@" senden?',
     "Copied": "Kopiert",
     "Voice note": "Sprachnotiz",

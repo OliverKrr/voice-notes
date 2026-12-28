@@ -33,7 +33,11 @@ DID = {
     "archive": ("1 note archived.", "{n} notes archived."),
     "delete": ("1 note deleted.", "{n} notes deleted."),
     "send": ("1 note sent.", "{n} notes sent."),
-    "category": ("1 note changed.", "{n} notes changed."),
+    "unsent": ("1 note archived, not sent.", "{n} notes archived, not sent."),
+    "category": (
+        "Category set for 1 note. That sends nothing.",
+        "Category set for {n} notes. That sends nothing.",
+    ),
     "sending": ("{n} notes on their way; reload in a moment.",) * 2,
 }
 
@@ -218,7 +222,7 @@ def create_app(
 
     def outcome(done: str) -> str:
         """What the last action on several notes did, from the redirect's own parameter."""
-        m = re.fullmatch(r"(archive|delete|send|sending|category)-(\d{1,4})-(\d{1,4})", done)
+        m = re.fullmatch(r"(archive|unsent|delete|send|sending|category)-(\d{1,4})-(\d{1,4})", done)
         if not m:
             return ""
         n, left = int(m[2]), int(m[3])
@@ -360,15 +364,17 @@ def create_app(
         me.store.set_transcript(note_id, transcript.strip(), note.status, note.error)
         return back(note)
 
-    def back(note) -> RedirectResponse:
+    def back(note, done: str = "") -> RedirectResponse:
         page = "/archive" if note.archived_at else "/"
-        return RedirectResponse(f"{page}#{note.id}", status_code=303)
+        said = f"?done={done}" if done else ""
+        return RedirectResponse(f"{page}{said}#{note.id}", status_code=303)
 
     @app.post("/notes/{note_id}/archive")
     def archive(me: Me, note_id: str) -> RedirectResponse:
-        note_or_404(me, note_id)
+        note = note_or_404(me, note_id)
+        waits = pages.unsent(note, {r.target for r in me.worker.routes()})
         me.store.archive(note_id)
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(f"/?done={'unsent' if waits else 'archive'}-1-0", status_code=303)
 
     @app.post("/notes/{note_id}/category")
     def category(me: Me, note_id: str, category: str = Form("")) -> RedirectResponse:
@@ -376,7 +382,7 @@ def create_app(
         if category and category not in me.worker.categories() and category != note.category:
             raise HTTPException(404, "no such category")
         me.store.set_category(note_id, category)
-        return back(note)
+        return back(note, "category-1-0")
 
     @app.post("/notes/{note_id}/retry")
     def retry(me: Me, note_id: str) -> RedirectResponse:
@@ -391,8 +397,8 @@ def create_app(
         note_or_404(me, note_id)
         if target not in {r.target for r in me.worker.routes()}:
             raise HTTPException(404, "no such target")
-        me.worker.send(note_id, target)
-        return back(note_or_404(me, note_id))
+        ok = me.worker.send(note_id, target)
+        return back(note_or_404(me, note_id), "send-1-0" if ok else "send-0-1")
 
     @app.post("/notes/{note_id}/delete")
     def delete(me: Me, note_id: str) -> RedirectResponse:

@@ -1,7 +1,7 @@
 """Server-rendered HTML. No build step; one small script for the share button."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -20,6 +20,11 @@ STYLE = (
 audio { width:100%; height:40px; margin:8px 0 4px; }
 textarea { min-height:5em; }
 .status { color:var(--muted); font-size:.9rem; margin:.4rem 0; }
+.went { margin:.4rem 0; font-weight:600; }
+.waits { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:.5rem 0;
+  padding:8px 10px; background:var(--soft);
+  border-left:3px solid var(--accent); border-radius:4px; }
+.waits span { flex:1; min-width:9em; }
 .note details { margin-top:8px; }
 .note details form { display:flex; gap:8px; margin-top:8px; }
 .note details select { flex:1; }
@@ -31,7 +36,7 @@ form.settings p { margin:.7rem 0; }
 #bulk { display:none; }
 /* Selecting: a card is its date and its text, a tap anywhere on it ticks it. */
 .selecting .tools, .selecting .recorder, .selecting .note audio, .selecting .note form,
-.selecting .note details, .selecting .note .status { display:none; }
+.selecting .note details, .selecting .note .status, .selecting .note .went { display:none; }
 .selecting .note { cursor:pointer; padding:10px 14px; }
 .selecting .note .meta { justify-content:flex-start; align-items:center; }
 .selecting .note .meta label { display:flex; }
@@ -180,6 +185,9 @@ if (bulk && pick) {
       archive: say('Archive #? The audio is deleted, the text stays.'),
       send: say('Send # to "@"?') }[what];
     if (!ask) return;
+    var open = boxes.filter(function (b) {
+      return b.checked && b.closest('.note').hasAttribute('data-unsent'); }).length;
+    if (what === 'archive' && open) ask += ' ' + say('Not sent yet: ') + open + '.';
     var to = bulk.elements.target ? bulk.elements.target.selectedOptions[0].text : '';
     ask = ask.replace('#', function () { return many; });
     ask = ask.replace('@', function () { return to; });
@@ -302,6 +310,16 @@ def _line(text: str) -> str:
     return f'<p class="status">{escape(text)}</p>'
 
 
+def _went(text: str, link: str = "") -> str:
+    return f'<p class="went">✓ {escape(text)}{link}</p>'
+
+
+def unsent(n: Note, targets: Iterable[str]) -> bool:
+    """Its category names a place it can be sent to, but it never went there."""
+    went = n.mailed_at or n.filed_at or n.created_at
+    return bool(n.category in targets and n.transcript and n.status == DONE and not went)
+
+
 def _problem(text: str, error: str) -> str:
     return f'<p class="error">{escape(t(text, error=error))}</p>'
 
@@ -326,9 +344,10 @@ def _note(
         if n.status in (DONE, FAILED) and not archived
         else ""
     )
+    waits = unsent(n, dict(targets))
+    archive_text = t("Archive without sending") if waits else t("Archive it")
     archive = (
-        f'<form method="post" action="/notes/{nid}/archive">'
-        f"<button>{t('Archive it')}</button></form>"
+        f'<form method="post" action="/notes/{nid}/archive"><button>{archive_text}</button></form>'
         if n.status in (DONE, FAILED) and not archived
         else ""
     )
@@ -336,7 +355,7 @@ def _note(
     sent = ""
     if n.mailed_at:
         at = when(n.mailed_at)
-        sent += _line(
+        sent += _went(
             t("Mailed to you (private) {when} {via}", when=at, via=via)
             if n.mailed_to == "private"
             else t("Mailed to work {when} {via}", when=at, via=via)
@@ -345,7 +364,7 @@ def _note(
         sent += _problem("Mail failed: {error}", n.mail_error)
     if n.filed_at:
         text = "Filed to the {name} inbox {when} {via}"
-        sent += _line(t(text, name=n.filed_to, when=when(n.filed_at), via=via))
+        sent += _went(t(text, name=n.filed_to, when=when(n.filed_at), via=via))
     if n.created_at:
         what = " ".join(x for x in (n.created_when, n.created_title) if x)
         text = ADDED.get(n.created_kind, "Added to {name}: {what} {via}")
@@ -355,9 +374,19 @@ def _note(
             if n.created_link.startswith("https://")
             else ""
         )
-        sent += f'<p class="status">{escape(text)}{link}</p>'
+        sent += _went(text, link)
     if n.create_error:
         sent += _problem("Adding it failed: {error}", n.create_error)
+    if waits:
+        name = label(n.category)
+        sent += (
+            f'<form class="waits" method="post" action="/notes/{nid}/send">'
+            f"<span>{escape(t('Not sent yet. Category: {name}', name=name))}</span>"
+            f'<input type="hidden" name="target" value="{escape(n.category)}">'
+            f'<button class="main">{escape(t("Send: {name}", name=name))}</button></form>'
+        )
+    elif not sent and n.status == DONE:
+        sent += _line(t("Kept here, sent nowhere"))
     if archived:
         sent += _line(t("Archived {when}; audio deleted", when=when(n.archived_at)))
 
@@ -385,6 +414,7 @@ def _note(
         f'<select name="category" aria-label="{t("Category")}">'
         f"{_options(choices, n.category)}</select> "
         f"<button>{t('Set')}</button></form>"
+        f'<p class="status">{t("A category only sorts the note. Sending is the button above.")}</p>'
         if categories and n.status in (DONE, FAILED)
         else ""
     )
@@ -396,14 +426,14 @@ def _note(
     audio = "" if archived else f'<audio controls preload="none" src="/notes/{nid}/audio"></audio>'
     open_ = " open" if n.status == FAILED else ""
     return f"""
-<section class="card note" id="{nid}">
+<section class="card note" id="{nid}"{" data-unsent" if waits else ""}>
   <div class="meta muted"><label><input type="checkbox" name="ids" value="{nid}" form="bulk"
     aria-label="{t("Select this note")}"></label>
     <span class="when">{escape(when(n.recorded_at))}</span>
     <span>{_duration(n.duration_s)}</span></div>
   <p class="short">{escape(n.transcript[:200] or t("No text"))}</p>
-  {audio}
   {status}{sent}
+  {audio}
   <form method="post" action="/notes/{nid}/transcript">
     <textarea name="transcript" aria-label="{t("Transcript")}">{escape(n.transcript)}</textarea>
     <div class="row"><button data-save>{t("Save")}</button>
