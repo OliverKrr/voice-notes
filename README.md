@@ -233,6 +233,9 @@ just dev    # serve on :8080 with throwaway secrets, data in .data/
 - [**coachctl**](https://github.com/OliverKrr/coachctl): the single-user coaching CLI for coding agents, with the record as plain files
 - [**agent-homelab**](https://github.com/OliverKrr/agent-homelab): runs Claude Code agents unattended on a home server or Raspberry Pi
 
+**Need a hand?** Give your AI assistant the link to this repository and ask it to help you set up the server and the watch app:
+https://github.com/OliverKrr/voice-notes
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
