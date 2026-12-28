@@ -167,6 +167,20 @@ with where, when and how.
 `GET /api/notes` lists front-page and archived notes alike, with `category`, `archived_at`,
 `sent_via` ("keyword", "jev", "page", "watch"), `jev_target` and `jev_confidence`.
 
+## Talk to an AI coach
+
+One use of an inbox: a training coach that runs as an agent, for example Claude Code with
+[coachctl](https://github.com/OliverKrr/coachctl).
+
+1. Mount the agent's inbox folder as `<NOTES_INBOX_DIR>/coach` and set `NOTES_INBOXES` to
+   `coach=coach,training`.
+2. Tell the agent, in its `CLAUDE.md` or `AGENTS.md`, to read that folder at the start of a session,
+   treat each file as a message from you, and delete it once handled.
+3. Say "Coach: my calf is tight today", or install
+   [Coach Glance](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/coach-glance), whose "Talk to
+   coach" opens the recorder already addressed. It also shows the coach's daily note on the watch
+   ([setup guide for AI assistants](https://github.com/OliverKrr/garmin-connectiq/blob/main/apps/coach-glance/COACH_SETUP.md)).
+
 ## Install on the phone
 
 `/static/manifest.webmanifest` and the icons beside it need no proxy header, because Chrome
@@ -235,6 +249,7 @@ just dev    # serve on :8080 with throwaway secrets, data in .data/
 ## Related projects
 
 - [**garmin-connectiq**](https://github.com/OliverKrr/garmin-connectiq): Garmin watch apps for running (Run Cockpit), sauna, voice notes and the coach's daily note
+- [**Coach Glance**](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/coach-glance): shows the coach's daily note on a Garmin watch, and records a note to the coach
 - [**coachctl**](https://github.com/OliverKrr/coachctl): the single-user coaching CLI for coding agents, with the record as plain files
 - [**agent-homelab**](https://github.com/OliverKrr/agent-homelab): runs Claude Code agents unattended on a home server or Raspberry Pi
 
