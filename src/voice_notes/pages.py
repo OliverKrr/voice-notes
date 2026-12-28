@@ -266,12 +266,14 @@ def page(cfg: Config, title: str, body: str, here: str = "") -> str:
         for path, name in (("/", "Notes"), ("/archive", "Archive"), ("/settings", "Settings"))
     )
     name = escape(cfg.app_name)
+    # The tab, and the name a bookmark gets: the start page is the app itself.
+    tab = name if here == "/" else f"{escape(title)} · {name}"
     words = f' data-words="{escape(json.dumps(SCRIPT))}"' if LANG.get() == "de" else ""
     return (
         f'<!doctype html><html lang="{LANG.get()}" data-app="notes"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="theme-color" content="#0E1726">'
-        f"{install}<title>{escape(title)} · {name}</title><style>{STYLE}</style></head>"
+        f"{install}<title>{tab}</title><style>{STYLE}</style></head>"
         f'<body{words}><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
         f'<a href="/">{name}</a> <span>· {escape(title)}</span></h1><nav>{places}</nav></header>'
         f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}</script></body></html>"

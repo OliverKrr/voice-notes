@@ -939,3 +939,9 @@ def test_snap_weekday_to_the_first_occurrence():
     assert snap_weekday(right, "Dienstag 15 Uhr", sat) == right
     # A weekday the date does not fall on is not touched.
     assert snap_weekday(ev, "Mittwoch Telefonat", sat) == ev
+
+
+def test_tab_title_names_the_app(route_env):
+    client = route_env[0]
+    assert "<title>Voice notes</title>" in client.get("/", headers=PROXY).text
+    assert "<title>Archive · Voice notes</title>" in client.get("/archive", headers=PROXY).text
