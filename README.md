@@ -227,6 +227,12 @@ just ci     # ruff + pytest
 just dev    # serve on :8080 with throwaway secrets, data in .data/
 ```
 
+## Related projects
+
+- [**garmin-connectiq**](https://github.com/OliverKrr/garmin-connectiq): Garmin watch apps for running (Run Cockpit), sauna, voice notes and the coach's daily note
+- [**coachctl**](https://github.com/OliverKrr/coachctl): the single-user coaching CLI for coding agents, with the record as plain files
+- [**agent-homelab**](https://github.com/OliverKrr/agent-homelab): runs Claude Code agents unattended on a home server or Raspberry Pi
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
