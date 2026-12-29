@@ -16,18 +16,22 @@ import re
 import secrets
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from .config import Config, words
+from . import inbox, route
+from .config import Config, MailTarget, words
 from .i18n import t as text
+from .pages import label
 from .store import Store
 from .transcribe import Worker
 
 log = logging.getLogger(__name__)
 
 EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
+MAX_MAILS = 10  # mail targets per person
 MAIL_FIELDS = ("work_mail_to", "private_mail_to")
+GOOGLE_KEYWORDS = ("calendar_keywords", "task_keywords")
 KEYWORD_FIELDS = ("work_keywords", "private_keywords", "calendar_keywords", "task_keywords")
 # Personal values of the environment that must not reach anyone but the owner.
 PERSONAL = {
@@ -37,12 +41,17 @@ PERSONAL = {
     "smtp_password": "",
     "work_mail_to": "",
     "private_mail_to": "",
+    "mail_targets": None,
     "google_refresh_token": "",
 }
 
 
 class SettingsError(ValueError):
     """A settings form the service refuses; the message goes back to the page."""
+
+    def __init__(self, message: str, draft: MailTarget | None = None):
+        super().__init__(message)
+        self.draft = draft  # what was typed, so the page can show it again
 
 
 @dataclass
@@ -70,6 +79,47 @@ def _write(path: Path, data: dict) -> None:
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=1)
     tmp.replace(path)
+
+
+def _mails(saved: list[dict]) -> tuple[MailTarget, ...]:
+    """The saved targets. A type this version does not know is left out."""
+    return tuple(
+        MailTarget(
+            id=str(m["id"]),
+            name=str(m.get("name", "")),
+            to=str(m.get("to", "")),
+            keywords=tuple(m.get("keywords", ())),
+            jev=m.get("jev") is True,
+            removed=m.get("removed") is True,
+        )
+        for m in saved
+        if m.get("type") == "mail"
+    )
+
+
+def _check_words(cfg: Config, own: str, new: tuple[str, ...], old: tuple[str, ...]) -> None:
+    """Refuse a new keyword that cannot address anything or that already addresses another of
+    this person's targets. Words the target has already are left alone."""
+    taken: dict[str, str] = {}
+    others = [(m.id, m.name, m.keywords) for m in cfg.mails if not m.removed]
+    others += [(route.CALENDAR, "", cfg.calendar_keywords), (route.TASK, "", cfg.task_keywords)]
+    others += [(route.HOOK + n, "", h.keywords) for n, h in cfg.hooks.items()]
+    others += [(f"inbox:{s}", "", cfg.inboxes[s]) for s in inbox.available(cfg)]
+    for target, name, keywords in others:
+        if target != own:
+            for k in keywords:
+                taken.setdefault(route.normal(k), name or label(target))
+    known = {route.normal(k) for k in old}
+    for k in new:
+        n = route.normal(k)
+        if n in known:
+            continue
+        if route.everyday(k):
+            raise SettingsError(text("too common to address a note: {word}", word=k[:40]))
+        if n in taken:
+            raise SettingsError(
+                text("“{word}” already belongs to {name}", word=k[:40], name=taken[n])
+            )
 
 
 class Tenants:
@@ -133,9 +183,12 @@ class Tenants:
                 base = replace(base, **PERSONAL)
             if email not in self._base.inbox_users:
                 base = replace(base, inbox_dir=None)
-        saved = _read(home / "profile.json").get("settings", {})
+        profile = _read(home / "profile.json")
+        saved = profile.get("settings", {})
         over: dict = {k: str(saved[k]) for k in MAIL_FIELDS if k in saved}
         over |= {k: tuple(saved[k]) for k in KEYWORD_FIELDS if saved.get(k)}
+        if "targets" in profile:
+            over["mail_targets"] = _mails(profile["targets"])
         secret = _read(home / "secrets.json")
         if token := secret.get("upload_token"):
             over["upload_token"] = token
@@ -190,18 +243,86 @@ class Tenants:
         t.worker.configure(t.cfg)
 
     def save_settings(self, t: Tenant, form: dict[str, str]) -> None:
-        values: dict = {}
-        for k in MAIL_FIELDS:
-            address = form.get(k, "").strip()
-            if address and not EMAIL.fullmatch(address):
-                raise SettingsError(text("not a mail address: {text}", text=address[:80]))
-            values[k] = address
-        for k in KEYWORD_FIELDS:
-            values[k] = list(words(form.get(k, "")[:500]))
+        """The words for the calendar and for tasks."""
+        new = {k: words(form.get(k, "")[:500]) for k in GOOGLE_KEYWORDS}
+        both = {route.normal(k) for k in new["calendar_keywords"]}
+        for k in new["task_keywords"]:
+            if route.normal(k) in both:
+                name = label(route.CALENDAR)
+                raise SettingsError(
+                    text("“{word}” already belongs to {name}", word=k[:40], name=name)
+                )
         with self._lock:
+            # Between these two the form itself decides, so a word can move from one to the other.
+            free = replace(t.cfg, calendar_keywords=(), task_keywords=())
+            for k in GOOGLE_KEYWORDS:
+                _check_words(free, "", new[k], getattr(t.cfg, k))
             profile = _read(t.dir / "profile.json")
+            # The mail fields of older versions stay: without a list of targets they still count.
+            values = profile.get("settings", {}) | {k: list(v) for k, v in new.items()}
             _write(t.dir / "profile.json", profile | {"email": t.email, "settings": values})
             self._reload(t)
+
+    def _save_mails(self, t: Tenant, mails: list[MailTarget]) -> None:
+        saved = [{"type": "mail"} | asdict(m) for m in mails]
+        profile = _read(t.dir / "profile.json")
+        _write(t.dir / "profile.json", profile | {"email": t.email, "targets": saved})
+        self._reload(t)
+
+    def save_mail(self, t: Tenant, target: str, form: dict[str, str]) -> None:
+        """Add a mail target (no `target`) or change one. KeyError: this person has no such one."""
+        with self._lock:
+            mails = list(t.cfg.mails)
+            active = {m.id: m for m in mails if not m.removed}
+            old = active[target] if target else None
+            new = MailTarget(
+                id=old.id if old else route.MAIL + secrets.token_hex(4),
+                name=" ".join(form.get("name", "").split())[:40],
+                to=form.get("to", "").strip(),
+                keywords=tuple(
+                    k
+                    for k in dict.fromkeys(words(form.get("keywords", "")[:500]))
+                    if route.normal(k)
+                ),
+                # Without Jev the page does not ask, so nothing changes.
+                jev="jev" in form if t.cfg.jev_key else bool(old and old.jev),
+            )
+            built_in = new.id in (route.WORK, route.PRIVATE)
+            if built_in and new.name == label(new.id):
+                new = replace(new, name="")
+            draft = new if old else replace(new, id="")
+            others = {(m.name or label(m.id)).casefold() for m in active.values() if m.id != new.id}
+            if not old and len(active) >= MAX_MAILS:
+                raise SettingsError(text("{n} mail targets are the limit", n=MAX_MAILS), draft)
+            if not new.name and not built_in:
+                raise SettingsError(text("the target needs a name"), draft)
+            if (new.name or label(new.id)).casefold() in others:
+                name = new.name or label(new.id)
+                raise SettingsError(
+                    text("there is already a target called {name}", name=name), draft
+                )
+            # Work and private may stay without an address: not in use.
+            if not EMAIL.fullmatch(new.to) and (new.to or not built_in):
+                raise SettingsError(text("not a mail address: {text}", text=new.to[:80]), draft)
+            try:
+                _check_words(t.cfg, new.id, new.keywords, old.keywords if old else ())
+            except SettingsError as e:
+                raise SettingsError(str(e), draft) from None
+            self._save_mails(t, [new if m.id == new.id else m for m in mails] + [new] * (not old))
+
+    def remove_mail(self, t: Tenant, target: str) -> None:
+        """Stop using a target. Its name stays for the notes that went there, nothing else."""
+        with self._lock:
+            mails = list(t.cfg.mails)
+            if target not in {m.id for m in mails if not m.removed}:
+                raise KeyError(target)
+            self._save_mails(
+                t,
+                [
+                    MailTarget(m.id, m.name, "", removed=True) if m.id == target else m
+                    for m in mails
+                ],
+            )
 
     def language(self, email: str) -> str:
         """What the person chose; empty means their device decides. Creates no tenant."""

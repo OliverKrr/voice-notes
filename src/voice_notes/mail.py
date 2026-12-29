@@ -1,7 +1,8 @@
-"""Mail a note to work: the transcript in the body, the audio attached.
+"""Mail a note: the transcript in the body, the audio attached.
 
-A note goes out on its own when its transcript starts with a work keyword ("Arbeit: ...",
+A note goes out on its own when its transcript starts with a target's keyword ("Arbeit: ...",
 "Für die Arbeit, ...", "Das ist für die Arbeit. ..."), and from the page's button for any note.
+The worker puts the target's address and keywords into `work_mail_to` and `work_keywords`.
 """
 
 import smtplib
@@ -14,6 +15,10 @@ from .config import Config
 from .google import Google
 from .route import strip
 from .store import FORMATS, Note
+
+# Mails per person within 24 hours. It bounds what a leaked upload token can send.
+DAILY = 30
+LIMIT = "30 mails in 24 hours are the limit, send it later"
 
 
 def subject(note: Note, cfg: Config) -> str:

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 HOOK = "hook:"
 WORK = "work"
 PRIVATE = "private"
+MAIL = "mail:"  # a person's own mail target
 CALENDAR = "calendar"
 TASK = "task"
 # Words that may come before the keyword without changing what the note is about.
@@ -33,25 +34,44 @@ MONEY = re.compile(
 
 @dataclass(frozen=True)
 class Route:
-    target: str  # "work", or "inbox:<space>"
+    target: str  # "work", "mail:<id>", or "inbox:<space>"
     keywords: tuple[str, ...]
     # Everyday words that count only when the note names an amount of money: "Einkaufen: Milch"
     # is a shopping list, "Ich war einkaufen, 23 Euro" is an expense.
     money_keywords: tuple[str, ...] = ()
+    # Punctuation must follow the keyword: "Anna: ..." is for Anna, "Anna hat Geburtstag" is not.
+    strict: bool = False
+    # What the person calls the target, when that is not the page's own word for it.
+    name: str = ""
+
+
+def normal(keyword: str) -> str:
+    """The form in which two keywords are the same to the matcher ("To-do", "to do")."""
+    return " ".join(re.findall(r"\w+", keyword.casefold()))
+
+
+def everyday(keyword: str) -> bool:
+    """Whether notes begin with this all the time, so that it can address nothing."""
+    return all(w in FILLER or w in TELLING for w in normal(keyword).split())
+
+
+# A stop after the keyword, not the hyphen or dot inside "Anna-Lena" or "anna.b".
+STOP = r"(?=\s*[:;,.!…](?:\s|$)|\s+[-–—]\s)"
 
 
 def _keyword(k: str) -> str:
     return r"\W+".join(re.escape(w) for w in re.findall(r"\w+", k))
 
 
-def _pattern(keywords: tuple[str, ...]) -> re.Pattern | None:
+def _pattern(keywords: tuple[str, ...], strict: bool = False) -> re.Pattern | None:
     # Longest first, so "usa trip" wins over "usa" and the rest does not start with "Trip".
     words = sorted((k for k in keywords if re.search(r"\w", k)), key=len, reverse=True)
     if not words:
         return None
     filler = "|".join(sorted(set(FILLER), key=len, reverse=True))
     kw = "|".join(_keyword(k) for k in words)
-    return re.compile(rf"^\W*(?:(?:{filler})\W+){{0,5}}(?:{kw})(?!\w)[\W_]*", re.IGNORECASE)
+    stop = STOP if strict else ""
+    return re.compile(rf"^\W*(?:(?:{filler})\W+){{0,5}}({kw})(?!\w){stop}[\W_]*", re.IGNORECASE)
 
 
 def strip(text: str, keywords: tuple[str, ...]) -> str | None:
@@ -81,11 +101,18 @@ def spends(text: str, keywords: tuple[str, ...]) -> bool:
 
 
 def match(text: str, routes: tuple[Route, ...]) -> tuple[Route, str] | None:
-    """The first route the text is addressed to, and the text after its keyword."""
+    """The route the text is addressed to, and the text after its keyword.
+
+    The longest keyword wins ("anna work" before "anna"), then the first route.
+    """
+    best, longest = None, 0
     for r in routes:
-        rest = strip(text, r.keywords)
-        if rest is not None:
-            return r, rest
+        p = _pattern(r.keywords, r.strict)
+        m = p.match(text) if p else None
+        if m and len(normal(m[1])) > longest:
+            best, longest = (r, text[m.end() :]), len(normal(m[1]))
+    if best:
+        return best
     # Only after every addressed route: "Aufgabe: 20 Euro ..." stays a task.
     for r in routes:
         if spends(text, r.money_keywords):

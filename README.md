@@ -101,9 +101,14 @@ leave it out of a backup others can read.
 (`NOTES_PROXY_HEADER`, default `X-Notes-Proxy-Secret`, equal to `NOTES_PROXY_SECRET`). An
 authenticating reverse proxy adds it and maps the page under its own path prefix; the page's
 links are root-absolute and the proxy rewrites them. `/settings` shows the upload URL and token
-for the watch app's settings, and changes the mail recipients, the keywords and the Google link. The page also records: its Record button uses the browser's
+for the watch app's settings, and changes the mail targets, the keywords and the Google link. The page also records: its Record button uses the browser's
 MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/<n>`, the same
 part logic as the API, behind the proxy instead of the token.
+
+Under "Sending notes on", each person adds, renames and removes mail targets of their own, up to 10, each
+with a name, an address and keywords. Work and private mail are the first two. Targets are saved in
+`profile.json`; a removed one keeps only its name there, for the notes that went to it. People can make
+mail targets only: inboxes and hooks reach other services and come from the environment alone.
 
 The page speaks English and German: the browser's language decides, unless the person picks one
 under Settings.
@@ -112,8 +117,10 @@ under Settings.
 
 A note addressed by a keyword near its start, after at most five filler words ("Arbeit: …",
 "Für die Arbeit, …", "Das ist für den USA-Trip. …"), goes on once, right after transcription
-(`src/voice_notes/route.py`). A keyword later in the sentence addresses nothing. Work keywords
-come first, then the inboxes in their configured order; the first match wins. "Transcribe
+(`src/voice_notes/route.py`). A keyword later in the sentence addresses nothing. When several match, the longest keyword wins
+("anna work" before "anna"), then the order: mail targets, calendar, tasks, hooks, inboxes. The
+settings page refuses a keyword another of the person's targets already has, and everyday words such
+as "das" or "ich". "Transcribe
 again" never sends a note a second time. Every transcribed note also has a "Send" selector for
 any target, and the page shows where a note went or why it failed.
 
@@ -122,6 +129,12 @@ any target, and the page shows where a note went or why it failed.
 - **Private mail** (`NOTES_SMTP_HOST` and `NOTES_PRIVATE_MAIL_TO` set): the same mail to one's own
   address, addressed by `NOTES_PRIVATE_KEYWORDS` ("Privat: ..."); tried after work, before the
   inboxes.
+- **Own mail targets**, from the settings page: the same mail to any address. Their keyword needs a stop
+  after it: "Anna: ..." or "Für Anna, ..." goes to Anna, "Anna hat morgen Geburtstag" stays a note. The
+  transcription sets the punctuation, so one may be missed; the Send selector sends it. An address is not
+  confirmed, because mail leaves from the person's own account.
+- **30 mails per person within 24 hours** at most, over all mail targets. A note above that stays on
+  the page and says so.
 - **Google Calendar and Tasks** (`NOTES_GOOGLE_CLIENT_ID`, `NOTES_GOOGLE_CLIENT_SECRET` and
   `NOTES_GOOGLE_REFRESH_TOKEN` set): "Termin: ..." or "Aufgabe: ..." (keywords below), Jev's
   `calendar`/`task` pick, or the Send selector. A chat model at the transcription endpoint
@@ -153,7 +166,9 @@ any target, and the page shows where a note went or why it failed.
 private mail, calendar event or task, which nothing sends yet. The page shows the answer
 ("Jev: Inbox: coach (92 %)"), and it becomes the note's category unless one was set by hand. A
 keyword always wins; without one, Jev sends the note when its pick is a target and it is at least
-`NOTES_JEV_SEND_MIN` sure (0, the default, never). A failed request shows its error and leaves
+`NOTES_JEV_SEND_MIN` sure (0, the default, never). To a mail target it sends only when that target allows
+it on the settings page: on for work and private, off for new ones. Jev sees a target's name and
+keywords, never its address. A failed request shows its error and leaves
 the note done.
 
 **Archive:** a note that went out (by keyword, Jev or the page's Send) moves to `/archive` and
@@ -165,7 +180,8 @@ sent yet" with a button that sends it, and archiving it says so too. What went o
 with where, when and how.
 
 `GET /api/notes` lists front-page and archived notes alike, with `category`, `archived_at`,
-`sent_via` ("keyword", "jev", "page", "watch"), `jev_target` and `jev_confidence`.
+`sent_via` ("keyword", "jev", "page", "watch"), `jev_target` and `jev_confidence`. A person's own mail
+target appears as `mail:<id>`, which stays the same when it is renamed.
 
 ## Talk to an AI coach
 

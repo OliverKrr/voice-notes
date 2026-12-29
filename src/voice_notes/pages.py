@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-from .config import Config
+from .config import Config, MailTarget
 from .i18n import LANG, NAMES, SCRIPT, t
 from .store import DONE, FAILED, Note
 
@@ -32,6 +32,8 @@ textarea { min-height:5em; }
 code { word-break:break-all; background:var(--soft); padding:2px 4px; border-radius:4px; }
 .chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
 form.settings p { margin:.7rem 0; }
+h3 { font-size:1rem; margin:1.1rem 0 .5rem; }
+.target > form { margin-top:10px; }
 .tools { display:flex; justify-content:flex-end; margin:-4px 0 4px; }
 #bulk { display:none; }
 /* Selecting: a card is its date and its text, a tap anywhere on it ticks it. */
@@ -241,8 +243,10 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 """
 
 
-def label(target: str) -> str:
-    """A target as the page names it."""
+def label(target: str, own: dict[str, str] | None = None) -> str:
+    """A target as the page names it; `own` holds what the person calls theirs."""
+    if own and target in own:
+        return own[target]
     if target == "work":
         return t("Work mail")
     if target.startswith("inbox:"):
@@ -321,7 +325,7 @@ def unsent(n: Note, targets: Iterable[str]) -> bool:
 
 
 def _problem(text: str, error: str) -> str:
-    return f'<p class="error">{escape(t(text, error=error))}</p>'
+    return f'<p class="error">{escape(t(text, error=t(error)))}</p>'
 
 
 def _note(
@@ -329,6 +333,7 @@ def _note(
     when: Callable[[int], str],
     targets: list[tuple[str, str]],
     categories: list[tuple[str, str]],
+    own: dict[str, str],
 ) -> str:
     nid = escape(n.id)
     archived = n.archived_at > 0
@@ -356,7 +361,9 @@ def _note(
     if n.mailed_at:
         at = when(n.mailed_at)
         sent += _went(
-            t("Mailed to you (private) {when} {via}", when=at, via=via)
+            t("Mailed to {name} {when} {via}", name=own[n.mailed_to], when=at, via=via)
+            if n.mailed_to in own
+            else t("Mailed to you (private) {when} {via}", when=at, via=via)
             if n.mailed_to == "private"
             else t("Mailed to work {when} {via}", when=at, via=via)
         )
@@ -378,7 +385,7 @@ def _note(
     if n.create_error:
         sent += _problem("Adding it failed: {error}", n.create_error)
     if waits:
-        name = label(n.category)
+        name = label(n.category, own)
         sent += (
             f'<form class="waits" method="post" action="/notes/{nid}/send">'
             f"<span>{escape(t('Not sent yet. Category: {name}', name=name))}</span>"
@@ -394,7 +401,7 @@ def _note(
         sent += _problem("Filing to an inbox failed: {error}", n.file_error)
     if n.jev_target:
         sent += (
-            f'<p class="status">Jev: {escape(label(n.jev_target))} '
+            f'<p class="status">Jev: {escape(label(n.jev_target, own))} '
             f"({round(n.jev_confidence * 100)} %)</p>"
         )
     if n.jev_error:
@@ -408,7 +415,7 @@ def _note(
     )
     choices = [("", t("No category"))] + categories
     if n.category and n.category not in dict(categories):
-        choices.append((n.category, label(n.category)))
+        choices.append((n.category, label(n.category, own)))
     category = (
         f'<form method="post" action="/notes/{nid}/category">'
         f'<select name="category" aria-label="{t("Category")}">'
@@ -493,10 +500,11 @@ def _notes(
     targets: list[tuple[str, str]],
     categories: list[tuple[str, str]],
     here: str,
+    own: dict[str, str],
 ) -> str:
     if not notes:
         return f'<p class="card">{t("Nothing here.")}</p>'
-    items = "".join(_note(n, when, targets, categories) for n in notes)
+    items = "".join(_note(n, when, targets, categories, own) for n in notes)
     return _pick() + items + _bulk(targets, categories, here)
 
 
@@ -516,7 +524,8 @@ def index(
         '<form class="card recorder" id="rec" method="post" action="/notes/new/parts">'
         f'<button class="main">{t("Record")}</button> <span class="status"></span></form>'
     )
-    body = _said(message) + recorder + _notes(notes, when, targets, categories, "/")
+    body = _said(message) + recorder
+    body += _notes(notes, when, targets, categories, "/", cfg.mail_names)
     return page(cfg, t("Notes"), body, "/")
 
 
@@ -531,25 +540,26 @@ def archive(
     message: str = "",
 ) -> str:
     """Archived notes (transcript only), filtered by category through chips."""
+    own = cfg.mail_names
     total = sum(counts.values())
     chips = f'<a class="chip{" on" if current is None else ""}" href="/archive">'
     chips += f"{t('All ({n})', n=total)}</a>"
-    for cat, count in sorted(counts.items(), key=lambda kv: label(kv[0]).lower()):
+    for cat, count in sorted(counts.items(), key=lambda kv: label(kv[0], own).lower()):
         on = " on" if cat == current else ""
-        name = label(cat) if cat else t("No category")
+        name = label(cat, own) if cat else t("No category")
         chips += (
             f'<a class="chip{on}" href="/archive?category={quote(cat)}">'
             f"{escape(name)} ({count})</a>"
         )
     body = f'{_said(message)}<div class="chips">{chips}</div>'
-    body += _notes(notes, when, targets, categories, "/archive")
+    body += _notes(notes, when, targets, categories, "/archive", own)
     return page(cfg, t("Archive"), body, "/archive")
 
 
-def _field(name: str, text: str, value: str, kind: str = "text") -> str:
+def _field(name: str, text: str, value: str, kind: str = "text", focus: bool = False) -> str:
     return (
         f'<p><label>{escape(text)}<br><input type="{kind}" name="{name}" '
-        f'value="{escape(value)}"></label></p>'
+        f'value="{escape(value)}"{" autofocus" if focus else ""}></label></p>'
     )
 
 
@@ -587,19 +597,76 @@ def _google(cfg: Config) -> str:
     return f'<h2>{t("Google account")}</h2>{state}<div class="row">{link}{off}</div>'
 
 
-def settings(cfg: Config, lang: str = "", message: str = "", error: str = "") -> str:
+def _mail_form(cfg: Config, m: MailTarget, button: str, error: str = "") -> str:
+    """The fields of one mail target; `m.id` is empty for a new one."""
+    strict = t(
+        "Say the word and pause: “Anna: …” goes to Anna, “Anna has a birthday” stays here. "
+        "The page sends a note that was missed."
+    )
+    said = f'<p class="error">{escape(error)}</p>' if error else ""
+    hint = "" if m.id in ("work", "private") else f'<p class="muted">{strict}</p>'
+    jev = (
+        f'<p><label><input type="checkbox" name="jev"{" checked" if m.jev else ""}> '
+        f"{t('Jev may send here without one of the words')}</label></p>"
+        if cfg.jev_key
+        else ""
+    )
+    return (
+        '<form class="settings" method="post" action="/settings/mail">'
+        f'<input type="hidden" name="target" value="{escape(m.id)}">{said}'
+        + _field("name", t("Name"), m.name or (label(m.id) if m.id else ""), focus=bool(error))
+        + _field("to", t("Mail address"), m.to, "email")
+        + _field("keywords", t("Words, separated by commas"), ", ".join(m.keywords))
+        + f'{hint}{jev}<button class="main">{button}</button></form>'
+    )
+
+
+def _mails(cfg: Config, draft: MailTarget | None, error: str) -> str:
+    """The person's mail targets, each folded behind its name, and the form for another one."""
+    out = ""
+    active = [m for m in cfg.mails if not m.removed]
+    for m in active:
+        open_ = draft is not None and draft.id == m.id
+        name = escape(label(m.id, cfg.mail_names))
+        gone = t("Remove this target? Notes that went there stay.")
+        out += (
+            f'<details class="card target"{" open" if open_ else ""}><summary>{name} '
+            f'<span class="muted">{escape(m.to or t("not in use"))}</span></summary>'
+            f"{_mail_form(cfg, draft if open_ else m, t('Save'), error if open_ else '')}"
+            '<form method="post" action="/settings/mail/remove" '
+            f"onsubmit=\"return confirm('{gone}')\">"
+            f'<input type="hidden" name="target" value="{escape(m.id)}">'
+            f'<button class="danger">{t("Remove")}</button></form></details>'
+        )
+    new = draft is not None and not draft.id
+    blank = draft if new else MailTarget("", "", "")
+    out += (
+        f'<details class="card target"{" open" if new else ""}><summary>{t("Add a target")}'
+        f"</summary>{_mail_form(cfg, blank, t('Add'), error if new else '')}</details>"
+    )
+    off = (
+        ""
+        if cfg.can_send_mail
+        else f"<p>{t('Mails go out once your Google account is linked and may send them.')}</p>"
+    )
+    return off + out
+
+
+def settings(
+    cfg: Config,
+    lang: str = "",
+    message: str = "",
+    error: str = "",
+    draft: MailTarget | None = None,
+) -> str:
     who = escape(t("Signed in as {email}.", email=cfg.user_email)) if cfg.user_email else ""
     langs = _options([("", t("Same as the device")), *((k, v) for k, v in NAMES.items())], lang)
     said = f'<p class="status">{escape(message)}</p>' if message else ""
-    said += f'<p class="error">{escape(error)}</p>' if error else ""
-    fields = (
-        _field("work_mail_to", t("Work mail address"), cfg.work_mail_to, "email")
-        + _field("private_mail_to", t("Private mail address"), cfg.private_mail_to, "email")
-        + _field("work_keywords", t("Words for work mail"), ", ".join(cfg.work_keywords))
-        + _field("private_keywords", t("Words for private mail"), ", ".join(cfg.private_keywords))
-        + _field("calendar_keywords", t("Words for the calendar"), ", ".join(cfg.calendar_keywords))
-        + _field("task_keywords", t("Words for tasks"), ", ".join(cfg.task_keywords))
-    )
+    # What was wrong with a mail target stands in its form, which the browser scrolls to.
+    said += f'<p class="error">{escape(error)}</p>' if error and draft is None else ""
+    fields = _field(
+        "calendar_keywords", t("Words for the calendar"), ", ".join(cfg.calendar_keywords)
+    ) + _field("task_keywords", t("Words for tasks"), ", ".join(cfg.task_keywords))
     keep = t(
         "The token uploads notes and reads them through {path}, so keep it private.",
         path="<code>/api/notes</code>",
@@ -621,6 +688,9 @@ def settings(cfg: Config, lang: str = "", message: str = "", error: str = "") ->
 {_google(cfg)}
 <h2>{t("Sending notes on")}</h2>
 <p>{how}</p>
+<h3>{t("By mail")}</h3>
+{_mails(cfg, draft, error)}
+<h3>{t("To Google")}</h3>
 <form class="settings" method="post" action="/settings">{fields}
 <button class="main">{t("Save")}</button></form>"""
     return page(cfg, t("Settings"), body, "/settings")

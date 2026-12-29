@@ -5,6 +5,7 @@ the reply names one and gives its confidence. Keywords stay the only thing that 
 (`route.py`); the suggestion is shown on the page so it can be compared with what was wanted.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import httpx
@@ -34,11 +35,14 @@ class Suggestion:
     confidence: float
 
 
-def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
-    """Jev's options, keyed by target. A space is described by the keywords that address it."""
+def criteria(routes: tuple[route.Route, ...], removed: Iterable[str] = ()) -> dict[str, str]:
+    """Jev's options, keyed by target. A space is described by the keywords that address it, a
+    person's own mail target by its name and keywords, never by its address."""
     out = {NOTE: "Just keep the note; it needs no sending"}
     for r in routes:
-        if r.target in SHADOW_ONLY:
+        if r.name:
+            out[r.target] = f"A mail to '{r.name}', about: {', '.join(r.keywords) or r.name}"
+        elif r.target in SHADOW_ONLY:
             out[r.target] = SHADOW_ONLY[r.target]
         elif r.target == route.WORK:
             out[r.target] = (
@@ -51,7 +55,7 @@ def criteria(routes: tuple[route.Route, ...]) -> dict[str, str]:
             space = r.target.removeprefix("inbox:")
             about = ", ".join(r.keywords) or space
             out[r.target] = f"The inbox of the '{space}' Claude workspace, about: {about}"
-    return out | {k: v for k, v in SHADOW_ONLY.items() if k not in out}
+    return out | {k: v for k, v in SHADOW_ONLY.items() if k not in out and k not in removed}
 
 
 def _qid(target: str) -> str:

@@ -7,6 +7,7 @@ under a path prefix. Its links are root-absolute; the proxy moves them onto the 
 import hmac
 import logging
 import re
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -216,8 +217,9 @@ def create_app(
         return f"{t(DAYS[at.weekday()])} {at:%d.%m.%Y %H:%M}"
 
     def choices(me: Tenant) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        targets = [(r.target, pages.label(r.target)) for r in me.worker.routes()]
-        categories = [(c, pages.label(c)) for c in me.worker.categories()]
+        names = me.cfg.mail_names
+        targets = [(r.target, pages.label(r.target, names)) for r in me.worker.routes()]
+        categories = [(c, pages.label(c, names)) for c in me.worker.categories()]
         return targets, categories
 
     def outcome(done: str) -> str:
@@ -233,7 +235,7 @@ def create_app(
     def index(me: Me, done: str = "") -> str:
         targets, categories = choices(me)
         notes = me.store.list(archived=False)
-        return pages.index(cfg, notes, when, targets, categories, outcome(done))
+        return pages.index(me.cfg, notes, when, targets, categories, outcome(done))
 
     @app.get("/archive", response_class=HTMLResponse)
     def archive_page(me: Me, category: str | None = None, done: str = "") -> str:
@@ -242,7 +244,8 @@ def create_app(
         for n in me.store.list(archived=True):
             counts[n.category] = counts.get(n.category, 0) + 1
         notes = me.store.list(archived=True, category=category)
-        return pages.archive(cfg, notes, counts, category, when, targets, categories, outcome(done))
+        said = outcome(done)
+        return pages.archive(me.cfg, notes, counts, category, when, targets, categories, said)
 
     def send_all(me: Tenant, ids: list[str], target: str) -> None:
         for note_id in ids:
@@ -302,16 +305,36 @@ def create_app(
         tenants.set_language(me, lang)
         return RedirectResponse("/settings", status_code=303)
 
-    @app.post("/settings", response_model=None)
-    async def save_settings(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+    async def save(
+        me: Tenant, request: Request, how: Callable[[dict[str, str]], None]
+    ) -> HTMLResponse | RedirectResponse:
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
         try:
-            tenants.save_settings(me, form)
+            how(form)
+        except KeyError as e:
+            raise HTTPException(404, "no such target") from e
         except SettingsError as e:
+            lang = tenants.language(me.email)
             return HTMLResponse(
-                pages.settings(me.cfg, tenants.language(me.email), error=str(e)), status_code=400
+                pages.settings(me.cfg, lang, error=str(e), draft=e.draft), status_code=400
             )
         return RedirectResponse("/settings?said=saved", status_code=303)
+
+    @app.post("/settings", response_model=None)
+    async def save_settings(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        return await save(me, request, lambda form: tenants.save_settings(me, form))
+
+    # Mail is the only type of target people make themselves: an inbox instructs an agent and a
+    # hook calls another service, so both come from the environment alone.
+    @app.post("/settings/mail", response_model=None)
+    async def save_mail(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        return await save(
+            me, request, lambda form: tenants.save_mail(me, form.get("target", ""), form)
+        )
+
+    @app.post("/settings/mail/remove", response_model=None)
+    async def remove_mail(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        return await save(me, request, lambda form: tenants.remove_mail(me, form.get("target", "")))
 
     @app.post("/google/connect")
     def google_connect(me: Me) -> RedirectResponse:

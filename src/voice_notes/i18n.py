@@ -28,6 +28,9 @@ DE = {
     "Transcribe again": "Neu umschreiben",
     "Mailed to you (private) {when} {via}": "Privat gemailt {when} {via}",
     "Mailed to work {when} {via}": "An die Arbeit gemailt {when} {via}",
+    "Mailed to {name} {when} {via}": "An {name} gemailt {when} {via}",
+    "30 mails in 24 hours are the limit, send it later": "mehr als 30 Mails in 24 Stunden gehen "
+    "nicht, sende sie später",
     "Mail failed: {error}": "Mail fehlgeschlagen: {error}",
     "Filed to the {name} inbox {when} {via}": "In den Eingang {name} gelegt {when} {via}",
     "Added to the calendar: {what} {via}": "Im Kalender eingetragen: {what} {via}",
@@ -109,10 +112,29 @@ DE = {
     "Link again": "Neu verknüpfen",
     "Link Google account": "Google-Konto verknüpfen",
     "Google account": "Google-Konto",
-    "Work mail address": "Mailadresse Arbeit",
-    "Private mail address": "Mailadresse privat",
-    "Words for work mail": "Wörter für Arbeitsmail",
-    "Words for private mail": "Wörter für private Mail",
+    "By mail": "Per Mail",
+    "To Google": "An Google",
+    "Name": "Name",
+    "Mail address": "Mailadresse",
+    "Words, separated by commas": "Wörter, mit Kommas getrennt",
+    "Say the word and pause: “Anna: …” goes to Anna, “Anna has a birthday” stays here. "
+    "The page sends a note that was missed.": "Sag das Wort und mach eine Pause: „Anna: …“ geht an "
+    "Anna, „Anna hat Geburtstag“ bleibt hier. Eine verpasste Notiz sendest du von der Seite aus.",
+    "Jev may send here without one of the words": "Jev darf auch ohne eines der Wörter hierhin "
+    "senden",
+    "not in use": "nicht benutzt",
+    "Remove": "Entfernen",
+    "Remove this target? Notes that went there stay.": "Dieses Ziel entfernen? Notizen, die dorthin "
+    "gingen, bleiben.",
+    "Add a target": "Ziel hinzufügen",
+    "Add": "Hinzufügen",
+    "Mails go out once your Google account is linked and may send them.": "Mails gehen raus, sobald "
+    "dein Google-Konto verknüpft ist und senden darf.",
+    "too common to address a note: {word}": "zu alltäglich für ein Stichwort: {word}",
+    "“{word}” already belongs to {name}": "„{word}“ gehört schon zu {name}",
+    "{n} mail targets are the limit": "mehr als {n} Mailziele gehen nicht",
+    "the target needs a name": "das Ziel braucht einen Namen",
+    "there is already a target called {name}": "es gibt schon ein Ziel namens {name}",
     "Words for the calendar": "Wörter für den Kalender",
     "Words for tasks": "Wörter für Aufgaben",
     "Watch": "Uhr",

@@ -14,6 +14,18 @@ GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 
 
 @dataclass(frozen=True)
+class MailTarget:
+    """Somewhere a person mails notes to."""
+
+    id: str  # "work", "private", or "mail:<random>": stays the same when it is renamed
+    name: str  # empty for the first two: the page's own word for them
+    to: str  # empty: not in use
+    keywords: tuple[str, ...] = ()
+    jev: bool = False  # Jev may send here without a keyword
+    removed: bool = False  # kept only so that old notes can still name it
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path
     # Bearer token the watch app sends with every upload.
@@ -45,6 +57,8 @@ class Config:
     # Notes for oneself: same SMTP account, another recipient. Empty recipient: no private mail.
     private_mail_to: str = ""
     private_keywords: tuple[str, ...] = ("privat", "private")
+    # The person's own list, once saved; None: the two above.
+    mail_targets: tuple[MailTarget, ...] | None = None
     # Google Calendar and Tasks for one account (installed-app refresh token); empty: off.
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -106,12 +120,26 @@ class Config:
         return bool(self.smtp_host) or self.can_gmail
 
     @property
-    def can_mail(self) -> bool:
-        return bool(self.can_send_mail and self.work_mail_to)
+    def mails(self) -> tuple[MailTarget, ...]:
+        """Every mail target, removed ones too."""
+        if self.mail_targets is not None:
+            return self.mail_targets
+        return (
+            MailTarget("work", "", self.work_mail_to, self.work_keywords, jev=True),
+            MailTarget("private", "", self.private_mail_to, self.private_keywords, jev=True),
+        )
 
     @property
-    def can_mail_private(self) -> bool:
-        return bool(self.can_send_mail and self.private_mail_to)
+    def usable_mails(self) -> dict[str, MailTarget]:
+        """Those a note can go to now, by id."""
+        if not self.can_send_mail:
+            return {}
+        return {m.id: m for m in self.mails if m.to and not m.removed}
+
+    @property
+    def mail_names(self) -> dict[str, str]:
+        """What the person calls their targets, removed ones too."""
+        return {m.id: m.name for m in self.mails if m.name}
 
     @property
     def can_calendar(self) -> bool:

@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_app import make_config, put
 
-from voice_notes import connect, google, hooks, mail
+from voice_notes import connect, google, hooks
 from voice_notes.app import create_app
 from voice_notes.config import CALENDAR_SCOPE, GMAIL_SCOPE, TASKS_SCOPE, Config
 from voice_notes.google import Created
@@ -124,7 +124,7 @@ def test_everyone_gets_the_same_functions_once_linked(tmp_path):
     for email in (OWNER, OTHER):
         t = tenants.get(email)
         tenants.link_google(t, f"r-{email}", scopes)
-        tenants.save_settings(t, {"work_mail_to": "w@example.test", "work_keywords": "Büro, job"})
+        tenants.save_mail(t, "work", {"to": "w@example.test", "keywords": "Büro, job"})
     routes = [tenants.get(e).worker.routes() for e in (OWNER, OTHER)]
     assert routes[0] == routes[1] and len(routes[0]) == 3
     assert routes[0][0].keywords == ("büro", "job")
@@ -166,13 +166,17 @@ def test_the_move_takes_notes_still_in_the_wal(tmp_path):
 
 def test_settings_form(tmp_path):
     client, tenants, _ = service(tmp_path)
-    r = client.post("/settings", headers=as_user(OTHER), data={"work_mail_to": "a@b.test\nBcc: x"})
-    assert r.status_code == 400 and "not a mail address" in r.text
-    r = client.post("/settings", headers=as_user(OTHER), data={"private_mail_to": "a@b.test"})
+    words = {"calendar_keywords": "Kalender", "task_keywords": ""}
+    r = client.post("/settings", headers=as_user(OTHER), data=words)
     assert r.status_code == 303
-    assert tenants.get(OTHER).cfg.private_mail_to == "a@b.test"
-    assert tenants.get(OTHER).cfg.work_keywords == ("arbeit", "work")  # emptied: the default
-    assert tenants.get(OWNER).cfg.private_mail_to == ""
+    assert tenants.get(OTHER).cfg.calendar_keywords == ("kalender",)
+    assert tenants.get(OTHER).cfg.task_keywords == ("aufgabe", "todo", "to-do")  # the default
+    assert tenants.get(OWNER).cfg.calendar_keywords == ("termin", "kalender")
+    # A word can move between the two, but not be in both.
+    r = client.post("/settings", headers=as_user(OTHER), data=words | {"task_keywords": "kalender"})
+    assert r.status_code == 400 and "already belongs to Calendar" in r.text
+    moved = {"calendar_keywords": "todo", "task_keywords": "kalender"}
+    assert client.post("/settings", headers=as_user(OTHER), data=moved).status_code == 303
 
 
 def test_linking_google(tmp_path):
@@ -213,7 +217,7 @@ def test_linked_gmail_sends_from_the_own_account(tmp_path):
     _, tenants, _ = service(tmp_path)
     t = tenants.get(OTHER)
     tenants.link_google(t, "r", (GMAIL_SCOPE,))
-    tenants.save_settings(t, {"work_mail_to": "w@example.test"})
+    tenants.save_mail(t, "work", {"to": "w@example.test"})
     t.store.put_part("n1", 0, 1, 1, 1, b"OggS")
     sent = []
 
@@ -223,7 +227,8 @@ def test_linked_gmail_sends_from_the_own_account(tmp_path):
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
     with mock.patch.object(google.httpx, "post", side_effect=post):
-        mail.send(t.cfg, t.store.get("n1"), t.store.audio_path("n1"))
+        worker = Worker(t.cfg, t.store)
+        assert worker.mail("n1", "work")
     url, kw = sent[-1]
     assert url == google.GMAIL_URL and kw["headers"]["Authorization"] == "Bearer at"
     assert f"From: {OTHER}".encode() in kw["content"] and b"To: w@example.test" in kw["content"]

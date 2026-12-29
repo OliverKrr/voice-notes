@@ -109,6 +109,9 @@ class Worker:
         if not note.category:
             self._store.set_category(note_id, jev_pick.target)
         sendable = jev_pick.target in {r.target for r in routes}
+        mails = self._cfg.usable_mails
+        if jev_pick.target in mails and not mails[jev_pick.target].jev:
+            sendable = False
         if sendable and 0 < self._cfg.jev_send_min <= jev_pick.confidence:
             self.send(note_id, jev_pick.target, "jev")
 
@@ -117,7 +120,7 @@ class Worker:
         if not self._cfg.jev_key or not text:
             return None
         try:
-            s = self._ask(self._cfg, text, jev.criteria(self.routes()))
+            s = self._ask(self._cfg, text, self.categories())
         except Exception as e:  # a suggestion is optional; the note is done either way
             log.warning("asking Jev about %s failed: %s", note_id, e)
             self._store.set_jev(note_id, "", 0.0, _short(e))
@@ -128,13 +131,14 @@ class Worker:
 
     def categories(self) -> dict[str, str]:
         """Every category a note can carry: the targets Jev chooses from."""
-        return jev.criteria(self.routes())
+        return jev.criteria(self.routes(), {m.id for m in self._cfg.mails if m.removed})
 
     def routes(self) -> tuple[route.Route, ...]:
-        """Where notes can go, in the order their keywords are tried: work first."""
-        out = [route.Route(route.WORK, self._cfg.work_keywords)] if self._cfg.can_mail else []
-        if self._cfg.can_mail_private:
-            out.append(route.Route(route.PRIVATE, self._cfg.private_keywords))
+        """Where notes can go, in the order that decides between equal keywords: mails first."""
+        out = [
+            route.Route(m.id, m.keywords, strict=m.id.startswith(route.MAIL), name=m.name)
+            for m in self._cfg.usable_mails.values()
+        ]
         if self._cfg.can_calendar:
             out.append(route.Route(route.CALENDAR, self._cfg.calendar_keywords))
         if self._cfg.can_tasks:
@@ -149,7 +153,7 @@ class Worker:
     def send(self, note_id: str, target: str, via: str = "page") -> bool:
         """Send the note on; once it went, it carries the target as its category and is archived."""
         space = target.removeprefix("inbox:")
-        if target in (route.WORK, route.PRIVATE):
+        if target in self._cfg.usable_mails:
             ok = self.mail(note_id, target)
         elif (target == route.CALENDAR and self._cfg.can_calendar) or (
             target == route.TASK and self._cfg.can_tasks
@@ -220,21 +224,17 @@ class Worker:
         return True
 
     def mail(self, note_id: str, target: str = route.WORK) -> bool:
-        """Mail the note to work, or privately, now; the outcome is recorded on the note."""
+        """Mail the note to one of the person's targets now; the outcome is recorded on it."""
         note = self._store.get(note_id)
-        private = target == route.PRIVATE
-        if note is None or not (self._cfg.can_mail_private if private else self._cfg.can_mail):
+        to = self._cfg.usable_mails.get(target)
+        if note is None or to is None:
             return False
-        # The private mail is the work mail with another recipient and its own keywords.
-        cfg = (
-            replace(
-                self._cfg,
-                work_mail_to=self._cfg.private_mail_to,
-                work_keywords=self._cfg.private_keywords,
-            )
-            if private
-            else self._cfg
-        )
+        if self._store.mailed_since(int(time.time()) - 86400) >= mail.DAILY:
+            log.warning("mailing %s (%s) refused: daily limit", note_id, target)
+            self._store.set_mailed(note_id, 0, mail.LIMIT)
+            return False
+        # Every mail is the work mail with the target's recipient and keywords.
+        cfg = replace(self._cfg, work_mail_to=to.to, work_keywords=to.keywords)
         try:
             self._send(cfg, note, self._store.audio_path(note_id))
         except Exception as e:  # the page shows the error and offers the button again

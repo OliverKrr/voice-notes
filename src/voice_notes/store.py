@@ -255,6 +255,12 @@ class Store:
             rows = self._db.execute(sql + " ORDER BY recorded_at DESC", args).fetchall()
         return [Note(**dict(r)) for r in rows]
 
+    def mailed_since(self, ts: int) -> int:
+        """How many notes were mailed after this moment."""
+        with self._lock:
+            row = self._db.execute("SELECT count(*) FROM notes WHERE mailed_at > ?", (ts,))
+            return row.fetchone()[0]
+
     def pending_transcription(self) -> list[str]:
         with self._lock:
             rows = self._db.execute(

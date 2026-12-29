@@ -8,7 +8,7 @@ import pytest
 from test_tenants import OTHER, OWNER, as_user, bearer, service
 
 import voice_notes
-from voice_notes import app, i18n, pages
+from voice_notes import app, i18n, mail, pages
 
 SRC = Path(voice_notes.__file__).parent
 DE = {"Accept-Language": "de-DE,de;q=0.9,en;q=0.8"}
@@ -19,7 +19,7 @@ def fields(text: str) -> set[str]:
 
 
 def used() -> set[str]:
-    out = {pages.UNLINKED, *app.DAYS, *pages.VIA.values(), *pages.ADDED.values()}
+    out = {pages.UNLINKED, mail.LIMIT, *app.DAYS, *pages.VIA.values(), *pages.ADDED.values()}
     out |= {x for pair in app.DID.values() for x in pair} | {"Notes", "Archive", "Settings"}
     out |= {"Added to {name}: {what} {via}", "Filed to the {name} inbox {when} {via}"}
     for file in SRC.glob("*.py"):
