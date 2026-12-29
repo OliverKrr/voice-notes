@@ -234,3 +234,32 @@ def test_without_jev_the_choice_is_kept(tmp_path):
 def test_single_user_config_still_names_two(tmp_path):
     cfg = make_config(tmp_path, smtp_host="s", work_mail_to="w@example.test")
     assert list(cfg.usable_mails) == ["work"]
+
+
+def test_work_and_private_are_always_offered(tmp_path):
+    client, tenants, _ = setup(tmp_path)
+    page = client.get("/settings", headers=as_user(OTHER)).text
+    assert 'value="work"' in page and 'value="private"' in page and "/mail/remove" not in page
+    for target in ("work", "private"):
+        r = client.post("/settings/mail/remove", headers=as_user(OTHER), data={"target": target})
+        assert r.status_code == 404
+    save(client, **ANNA)
+    assert client.get("/settings", headers=as_user(OTHER)).text.count("/mail/remove") == 1
+    # An empty address switches one off and on again, the words stay.
+    for to in ("w@example.test", "", "w@example.test"):
+        assert save(client, target="work", to=to, keywords="büro").status_code == 303
+        t = tenants.get(OTHER)
+        assert ("work" in t.cfg.usable_mails) == bool(to)
+        assert mine(tenants)[0].keywords == ("büro",)
+    # One that an earlier version let go comes back, off, with its usual words.
+    path = t.dir / "profile.json"
+    profile = json.loads(path.read_text())
+    profile["targets"][0] |= {"removed": True, "to": "", "keywords": []}
+    del profile["targets"][1]
+    path.write_text(json.dumps(profile))
+    again = Tenants(tenants._base).get(OTHER).cfg
+    assert [(m.id, m.to, m.removed) for m in again.mails[:2]] == [
+        ("work", "", False),
+        ("private", "", False),
+    ]
+    assert again.mails[0].keywords == ("arbeit", "work") and again.mails[2].name == "Anna"

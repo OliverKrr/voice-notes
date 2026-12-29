@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 
 EMAIL = re.compile(r"[^@\s,;<>\"]{1,64}@[^@\s,;<>\"]{1,190}")
 MAX_MAILS = 10  # mail targets per person
+BUILT_IN = (route.WORK, route.PRIVATE)  # everyone's; an empty address switches one off
 MAIL_FIELDS = ("work_mail_to", "private_mail_to")
 GOOGLE_KEYWORDS = ("calendar_keywords", "task_keywords")
 KEYWORD_FIELDS = ("work_keywords", "private_keywords", "calendar_keywords", "task_keywords")
@@ -81,9 +82,10 @@ def _write(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
-def _mails(saved: list[dict]) -> tuple[MailTarget, ...]:
-    """The saved targets. A type this version does not know is left out."""
-    return tuple(
+def _mails(saved: list[dict], built_in: tuple[MailTarget, ...]) -> tuple[MailTarget, ...]:
+    """The saved targets. A type this version does not know is left out. Work and private are
+    always among them: one that is missing or was once removed comes back without an address."""
+    mails = tuple(
         MailTarget(
             id=str(m["id"]),
             name=str(m.get("name", "")),
@@ -95,6 +97,9 @@ def _mails(saved: list[dict]) -> tuple[MailTarget, ...]:
         for m in saved
         if m.get("type") == "mail"
     )
+    here = {m.id: m for m in mails if not m.removed}
+    first = tuple(here.get(m.id, replace(m, to="")) for m in built_in)
+    return first + tuple(m for m in mails if m.id not in BUILT_IN)
 
 
 def _check_words(cfg: Config, own: str, new: tuple[str, ...], old: tuple[str, ...]) -> None:
@@ -188,7 +193,7 @@ class Tenants:
         over: dict = {k: str(saved[k]) for k in MAIL_FIELDS if k in saved}
         over |= {k: tuple(saved[k]) for k in KEYWORD_FIELDS if saved.get(k)}
         if "targets" in profile:
-            over["mail_targets"] = _mails(profile["targets"])
+            over["mail_targets"] = _mails(profile["targets"], base.mails)
         secret = _read(home / "secrets.json")
         if token := secret.get("upload_token"):
             over["upload_token"] = token
@@ -287,7 +292,7 @@ class Tenants:
                 # Without Jev the page does not ask, so nothing changes.
                 jev="jev" in form if t.cfg.jev_key else bool(old and old.jev),
             )
-            built_in = new.id in (route.WORK, route.PRIVATE)
+            built_in = new.id in BUILT_IN
             if built_in and new.name == label(new.id):
                 new = replace(new, name="")
             draft = new if old else replace(new, id="")
@@ -311,10 +316,10 @@ class Tenants:
             self._save_mails(t, [new if m.id == new.id else m for m in mails] + [new] * (not old))
 
     def remove_mail(self, t: Tenant, target: str) -> None:
-        """Stop using a target. Its name stays for the notes that went there, nothing else."""
+        """Stop using a target of one's own. Its name stays for the notes that went there."""
         with self._lock:
             mails = list(t.cfg.mails)
-            if target not in {m.id for m in mails if not m.removed}:
+            if target in BUILT_IN or target not in {m.id for m in mails if not m.removed}:
                 raise KeyError(target)
             self._save_mails(
                 t,

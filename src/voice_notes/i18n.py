@@ -124,6 +124,7 @@ DE = {
     "senden",
     "not in use": "nicht benutzt",
     "Remove": "Entfernen",
+    "Without an address it is off.": "Ohne Adresse ist es aus.",
     "Remove this target? Notes that went there stay.": "Dieses Ziel entfernen? Notizen, die dorthin "
     "gingen, bleiben.",
     "Add a target": "Ziel hinzufügen",

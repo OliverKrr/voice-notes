@@ -106,7 +106,8 @@ MediaRecorder (WebM/Opus in Chrome) and uploads through `POST /notes/<id>/parts/
 part logic as the API, behind the proxy instead of the token.
 
 Under "Sending notes on", each person adds, renames and removes mail targets of their own, up to 10, each
-with a name, an address and keywords. Work and private mail are the first two. Targets are saved in
+with a name, an address and keywords. Work and private mail are always the first two: they
+cannot be removed, and an empty address switches one off. Targets are saved in
 `profile.json`; a removed one keeps only its name there, for the notes that went to it. People can make
 mail targets only: inboxes and hooks reach other services and come from the environment alone.
 

@@ -629,14 +629,19 @@ def _mails(cfg: Config, draft: MailTarget | None, error: str) -> str:
         open_ = draft is not None and draft.id == m.id
         name = escape(label(m.id, cfg.mail_names))
         gone = t("Remove this target? Notes that went there stay.")
+        remove = (
+            f'<p class="muted">{t("Without an address it is off.")}</p>'
+            if m.id in ("work", "private")
+            else '<form method="post" action="/settings/mail/remove" '
+            f"onsubmit=\"return confirm('{gone}')\">"
+            f'<input type="hidden" name="target" value="{escape(m.id)}">'
+            f'<button class="danger">{t("Remove")}</button></form>'
+        )
         out += (
             f'<details class="card target"{" open" if open_ else ""}><summary>{name} '
             f'<span class="muted">{escape(m.to or t("not in use"))}</span></summary>'
             f"{_mail_form(cfg, draft if open_ else m, t('Save'), error if open_ else '')}"
-            '<form method="post" action="/settings/mail/remove" '
-            f"onsubmit=\"return confirm('{gone}')\">"
-            f'<input type="hidden" name="target" value="{escape(m.id)}">'
-            f'<button class="danger">{t("Remove")}</button></form></details>'
+            f"{remove}</details>"
         )
     new = draft is not None and not draft.id
     blank = draft if new else MailTarget("", "", "")
