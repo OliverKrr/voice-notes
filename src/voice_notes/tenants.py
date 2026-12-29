@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from . import inbox, route
-from .config import Config, MailTarget, words
+from .config import Config, InboxTarget, MailTarget, words
 from .i18n import t as text
 from .pages import label
 from .store import Store
@@ -50,7 +50,7 @@ PERSONAL = {
 class SettingsError(ValueError):
     """A settings form the service refuses; the message goes back to the page."""
 
-    def __init__(self, message: str, draft: MailTarget | None = None):
+    def __init__(self, message: str, draft: MailTarget | InboxTarget | None = None):
         super().__init__(message)
         self.draft = draft  # what was typed, so the page can show it again
 
@@ -102,14 +102,25 @@ def _mails(saved: list[dict], built_in: tuple[MailTarget, ...]) -> tuple[MailTar
     return first + tuple(m for m in mails if m.id not in BUILT_IN)
 
 
+def _inboxes(saved: dict, base: Config) -> dict:
+    """The person's words and switches laid over the inboxes the environment offers. A saved name
+    the environment does not offer adds nothing."""
+    mine = {s: saved[s] for s in base.inboxes if isinstance(saved.get(s), dict)}
+    changed = {s: tuple(v["keywords"]) for s, v in mine.items() if "keywords" in v}
+    return {
+        "inboxes": base.inboxes | changed,
+        "inboxes_off": tuple(s for s, v in mine.items() if v.get("on") is False),
+    }
+
+
 def _check_words(cfg: Config, own: str, new: tuple[str, ...], old: tuple[str, ...]) -> None:
     """Refuse a new keyword that cannot address anything or that already addresses another of
     this person's targets. Words the target has already are left alone."""
     taken: dict[str, str] = {}
     others = [(m.id, m.name, m.keywords) for m in cfg.mails if not m.removed]
     others += [(route.CALENDAR, "", cfg.calendar_keywords), (route.TASK, "", cfg.task_keywords)]
-    others += [(route.HOOK + n, "", h.keywords) for n, h in cfg.hooks.items()]
-    others += [(f"inbox:{s}", "", cfg.inboxes[s]) for s in inbox.available(cfg)]
+    others += [(route.HOOK + n, h.label, h.keywords) for n, h in cfg.hooks.items()]
+    others += [(f"inbox:{s}", "", cfg.inboxes[s]) for s in inbox.mounted(cfg)]
     for target, name, keywords in others:
         if target != own:
             for k in keywords:
@@ -194,6 +205,8 @@ class Tenants:
         over |= {k: tuple(saved[k]) for k in KEYWORD_FIELDS if saved.get(k)}
         if "targets" in profile:
             over["mail_targets"] = _mails(profile["targets"], base.mails)
+        if base.inbox_dir is not None:
+            over |= _inboxes(profile.get("inboxes", {}), base)
         secret = _read(home / "secrets.json")
         if token := secret.get("upload_token"):
             over["upload_token"] = token
@@ -328,6 +341,24 @@ class Tenants:
                     for m in mails
                 ],
             )
+
+    def save_inbox(self, t: Tenant, space: str, form: dict[str, str]) -> None:
+        """Change the words of an inbox or switch it. KeyError: this person has no such one."""
+        with self._lock:
+            if space not in inbox.mounted(t.cfg):
+                raise KeyError(space)
+            typed = dict.fromkeys(words(form.get("keywords", "")[:500]))
+            new = InboxTarget(space, tuple(k for k in typed if route.normal(k)), "on" in form)
+            try:
+                _check_words(t.cfg, f"inbox:{space}", new.keywords, t.cfg.inboxes[space])
+            except SettingsError as e:
+                raise SettingsError(str(e), new) from None
+            profile = _read(t.dir / "profile.json")
+            saved = profile.get("inboxes", {}) | {
+                space: {"keywords": list(new.keywords), "on": new.on}
+            }
+            _write(t.dir / "profile.json", profile | {"email": t.email, "inboxes": saved})
+            self._reload(t)
 
     def language(self, email: str) -> str:
         """What the person chose; empty means their device decides. Creates no tenant."""

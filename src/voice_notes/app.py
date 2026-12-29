@@ -217,7 +217,7 @@ def create_app(
         return f"{t(DAYS[at.weekday()])} {at:%d.%m.%Y %H:%M}"
 
     def choices(me: Tenant) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        names = me.cfg.mail_names
+        names = me.cfg.names
         targets = [(r.target, pages.label(r.target, names)) for r in me.worker.routes()]
         categories = [(c, pages.label(c, names)) for c in me.worker.categories()]
         return targets, categories
@@ -324,8 +324,10 @@ def create_app(
     async def save_settings(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
         return await save(me, request, lambda form: tenants.save_settings(me, form))
 
-    # Mail is the only type of target people make themselves: an inbox instructs an agent and a
-    # hook calls another service, so both come from the environment alone.
+    # Mail is the only type of target people make themselves. A note in an inbox instructs an agent
+    # and a hook calls another service, so which of them exist, and where they lead, comes from the
+    # environment and the mounts alone, never from the page. Whom the inboxes are for
+    # (NOTES_INBOX_USERS) may change an inbox's words and switch it off (/settings/inbox).
     @app.post("/settings/mail", response_model=None)
     async def save_mail(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
         return await save(
@@ -335,6 +337,12 @@ def create_app(
     @app.post("/settings/mail/remove", response_model=None)
     async def remove_mail(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
         return await save(me, request, lambda form: tenants.remove_mail(me, form.get("target", "")))
+
+    @app.post("/settings/inbox", response_model=None)
+    async def save_inbox(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        return await save(
+            me, request, lambda form: tenants.save_inbox(me, form.get("space", ""), form)
+        )
 
     @app.post("/google/connect")
     def google_connect(me: Me) -> RedirectResponse:

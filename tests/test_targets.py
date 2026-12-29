@@ -164,7 +164,7 @@ def test_an_inbox_word_is_refused_only_for_whom_the_inbox_is(tmp_path):
     inboxes = dict(inbox_dir=tmp_path / "inbox", inboxes={"coach": ("coaching",)})
     client, _, _ = setup(tmp_path / "data", **inboxes)
     form = ANNA | {"keywords": "coaching"}
-    assert "already belongs to Inbox: coach" in save(client, OWNER, **form).text
+    assert "already belongs to Inbox: Coach" in save(client, OWNER, **form).text
     assert save(client, OTHER, **form).status_code == 303  # and learns nothing of it
 
 

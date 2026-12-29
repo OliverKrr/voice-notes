@@ -347,7 +347,7 @@ def test_coaching_note_is_filed_to_the_inbox(route_env):
     assert files[0].stat().st_mode & 0o777 == 0o660
     note = store.get("c1")
     assert note.filed_to == "coach" and note.filed_at > 0
-    assert "Filed to the coach inbox" in client.get("/archive", headers=PROXY).text
+    assert "Filed to the Coach inbox" in client.get("/archive", headers=PROXY).text
 
 
 def test_watch_addressed_note_is_filed_without_keyword(route_env):
@@ -493,7 +493,7 @@ def test_jev_suggestion_is_stored_and_shown_but_sends_nothing(tmp_path):
     note = store.get("j1")
     assert (note.jev_target, note.jev_confidence) == ("inbox:coach", 0.92)
     assert sent == [] and note.filed_at == 0  # keywords stay the only trigger
-    assert "Jev: Inbox: coach (92 %)" in client.get("/", headers=PROXY).text
+    assert "Jev: Inbox: Coach (92 %)" in client.get("/", headers=PROXY).text
     listed = client.get("/api/notes", headers=TOKEN).json()[0]
     assert listed["jev_target"] == "inbox:coach"
 

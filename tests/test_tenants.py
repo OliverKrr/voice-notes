@@ -242,7 +242,7 @@ def test_hook_gets_the_note_and_its_answer_is_shown(tmp_path):
     assert log == [("books", OTHER, "n1")]
     note = t.store.get("n1")
     assert (note.category, note.created_title) == ("hook:books", "booked") and note.archived_at
-    assert "Added to books: booked" in client.get("/archive", headers=as_user(OTHER)).text
+    assert "Added to Books: booked" in client.get("/archive", headers=as_user(OTHER)).text
     r = httpx.Response(200, json={"title": "t"}, request=httpx.Request("POST", book.url))
     with mock.patch.object(hooks.httpx, "post", return_value=r) as p:
         assert hooks.post(t.cfg, "books", note).title == "t"

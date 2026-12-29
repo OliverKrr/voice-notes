@@ -40,7 +40,10 @@ def criteria(routes: tuple[route.Route, ...], removed: Iterable[str] = ()) -> di
     person's own mail target by its name and keywords, never by its address."""
     out = {NOTE: "Just keep the note; it needs no sending"}
     for r in routes:
-        if r.name:
+        if r.target.startswith(route.HOOK):
+            name = r.name or r.target.removeprefix(route.HOOK)
+            out[r.target] = f"An entry for '{name}', about: {', '.join(r.keywords) or name}"
+        elif r.name:
             out[r.target] = f"A mail to '{r.name}', about: {', '.join(r.keywords) or r.name}"
         elif r.target in SHADOW_ONLY:
             out[r.target] = SHADOW_ONLY[r.target]
@@ -48,9 +51,6 @@ def criteria(routes: tuple[route.Route, ...], removed: Iterable[str] = ()) -> di
             out[r.target] = (
                 "A mail to my work account: anything about my job, colleagues, customers"
             )
-        elif r.target.startswith(route.HOOK):
-            name = r.target.removeprefix(route.HOOK)
-            out[r.target] = f"An entry for '{name}', about: {', '.join(r.keywords) or name}"
         else:
             space = r.target.removeprefix("inbox:")
             about = ", ".join(r.keywords) or space

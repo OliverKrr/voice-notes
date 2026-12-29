@@ -19,11 +19,16 @@ def path(cfg: Config, space: str) -> Path:
     return cfg.inbox_dir / space
 
 
-def available(cfg: Config) -> list[str]:
-    """Spaces whose inbox is configured and mounted."""
+def mounted(cfg: Config) -> list[str]:
+    """Spaces whose inbox is configured and mounted; none for a person who may not use them."""
     if cfg.inbox_dir is None:
         return []
     return [s for s in cfg.inboxes if path(cfg, s).is_dir()]
+
+
+def available(cfg: Config) -> list[str]:
+    """Those a note can go to now: the person has not switched them off."""
+    return [s for s in mounted(cfg) if s not in cfg.inboxes_off]
 
 
 def file(cfg: Config, note: Note, space: str) -> Path:

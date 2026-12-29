@@ -144,7 +144,7 @@ class Worker:
         if self._cfg.can_tasks:
             out.append(route.Route(route.TASK, self._cfg.task_keywords))
         out += [
-            route.Route(route.HOOK + n, h.keywords, h.money_keywords)
+            route.Route(route.HOOK + n, h.keywords, h.money_keywords, name=h.label)
             for n, h in self._cfg.hooks.items()
         ]
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]

@@ -114,6 +114,11 @@ DE = {
     "Google account": "Google-Konto",
     "By mail": "Per Mail",
     "To Google": "An Google",
+    "To a Claude inbox": "An einen Claude-Eingang",
+    "A Claude session reads a note there as a request from you.": "Eine Claude-Sitzung liest eine "
+    "Notiz dort als Auftrag von dir.",
+    "Notes may go here": "Notizen dürfen hierhin",
+    "off": "aus",
     "Name": "Name",
     "Mail address": "Mailadresse",
     "Words, separated by commas": "Wörter, mit Kommas getrennt",

@@ -20,11 +20,13 @@ class Hook:
     keywords: tuple[str, ...]
     secret: str = ""
     money_keywords: tuple[str, ...] = ()  # count only when the note names an amount of money
+    label: str = ""  # what the page calls it; empty: its name
 
 
 def parse(spec: str, env: dict[str, str]) -> dict[str, Hook]:
     """`books=http://books:8080/voice|expense,spent|shopping,paid;…`: words that address the note,
-    then words that count only with an amount of money. Secrets in NOTES_HOOK_<NAME>_SECRET."""
+    then words that count only with an amount of money. Secrets in NOTES_HOOK_<NAME>_SECRET,
+    names for the page in NOTES_HOOK_<NAME>_LABEL (optional)."""
     out: dict[str, Hook] = {}
     for entry in filter(None, (e.strip() for e in spec.split(";"))):
         name, _, rest = entry.partition("=")
@@ -43,7 +45,8 @@ def parse(spec: str, env: dict[str, str]) -> dict[str, Hook]:
         secret = env.get(f"NOTES_HOOK_{name.upper()}_SECRET", "")
         if not secret:
             raise ValueError(f"NOTES_HOOK_{name.upper()}_SECRET is missing")
-        out[name] = Hook(url.strip(), words, secret, money)
+        label = env.get(f"NOTES_HOOK_{name.upper()}_LABEL", "").strip()
+        out[name] = Hook(url.strip(), words, secret, money, label)
     return out
 
 

@@ -26,6 +26,15 @@ class MailTarget:
 
 
 @dataclass(frozen=True)
+class InboxTarget:
+    """How a person uses one of the inboxes the environment offers."""
+
+    space: str
+    keywords: tuple[str, ...] = ()
+    on: bool = True
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path
     # Bearer token the watch app sends with every upload.
@@ -73,6 +82,8 @@ class Config:
     # Claude spaces' inboxes, mounted at <inbox_dir>/<space>, and the keywords addressing each.
     inbox_dir: Path | None = None
     inboxes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Those the person switched off on the settings page.
+    inboxes_off: tuple[str, ...] = ()
     # TypeSafe's Jev suggests a target for each note (shadow mode). Empty key: no suggestions.
     jev_url: str = "https://api.typesafe.ai/v1"
     jev_key: str = ""
@@ -137,9 +148,11 @@ class Config:
         return {m.id: m for m in self.mails if m.to and not m.removed}
 
     @property
-    def mail_names(self) -> dict[str, str]:
-        """What the person calls their targets, removed ones too."""
-        return {m.id: m.name for m in self.mails if m.name}
+    def names(self) -> dict[str, str]:
+        """Targets with a name of their own: the person's mail targets (removed ones too) and
+        hooks the deployment labels."""
+        hooks = {f"hook:{n}": h.label for n, h in self.hooks.items() if h.label}
+        return hooks | {m.id: m.name for m in self.mails if m.name}
 
     @property
     def can_calendar(self) -> bool:

@@ -109,7 +109,10 @@ Under "Sending notes on", each person adds, renames and removes mail targets of 
 with a name, an address and keywords. Work and private mail are always the first two: they
 cannot be removed, and an empty address switches one off. Targets are saved in
 `profile.json`; a removed one keeps only its name there, for the notes that went to it. People can make
-mail targets only: inboxes and hooks reach other services and come from the environment alone.
+mail targets only: which inboxes and hooks exist comes from the environment alone, because they instruct an
+agent or call another service. Whoever may use the inboxes (`NOTES_INBOX_USERS`) sees each mounted one there
+too, can change its keywords (`NOTES_INBOXES` holds the first ones) and switch it off. Nobody else sees that
+section, and the server refuses their requests to it.
 
 The page speaks English and German: the browser's language decides, unless the person picks one
 under Settings.
@@ -149,7 +152,7 @@ any target, and the page shows where a note went or why it failed.
 - **Space inboxes** (`NOTES_INBOX_DIR` and `NOTES_INBOXES` set): a Markdown file
   `<YYYY-MM-DD-HHMM>-<id>.md` (frontmatter with id, time, duration; the transcript) in
   `<NOTES_INBOX_DIR>/<space>/`, mode 0660. A space is a target only while its directory is
-  mounted. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
+  mounted and the person has not switched it off. The deployment mounts each Claude space's `inbox/` there, group-owned by the space's
   user, whose sessions read and delete the files.
 - **Hooks** (`NOTES_HOOKS` set): the note is posted as JSON (`user`, `id`, `recorded_at`,
   `transcript`) to another service with a bearer secret (`src/voice_notes/hooks.py`). The answer's
@@ -159,13 +162,13 @@ any target, and the page shows where a note went or why it failed.
   amount of money, and no other route's keyword matched. A shopping list stays a note.
 - **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
   hand-over sends `target=coach`) files the note into that space's inbox right after
-  transcription, without a spoken keyword. The target must be a mounted inbox; anything else is
+  transcription, without a spoken keyword. The target must be a mounted inbox that is not switched off; anything else is
   ignored and the keywords decide as usual. It is shown as sent "from the watch".
 
 **Jev** (`NOTES_JEV_KEY` set): after each transcription the worker asks TypeSafe's Jev
 (`src/voice_notes/jev.py`) one `choice` question: just a note, one of the targets above, or a
 private mail, calendar event or task, which nothing sends yet. The page shows the answer
-("Jev: Inbox: coach (92 %)"), and it becomes the note's category unless one was set by hand. A
+("Jev: Inbox: Coach (92 %)"), and it becomes the note's category unless one was set by hand. A
 keyword always wins; without one, Jev sends the note when its pick is a target and it is at least
 `NOTES_JEV_SEND_MIN` sure (0, the default, never). To a mail target it sends only when that target allows
 it on the settings page: on for work and private, off for new ones. Jev sees a target's name and
@@ -251,6 +254,7 @@ send, category, archive, share and delete for all ticked ones (`POST /notes/bulk
 | `NOTES_INBOX_USERS` | the owner | Addresses whose notes may go to the inboxes, comma separated |
 | `NOTES_HOOKS` | empty | `name=url\|keyword,keyword\|money word,money word;…`, e.g. `books=http://books:8080/voice\|expense\|bought,paid` |
 | `NOTES_HOOK_<NAME>_SECRET` | empty | Bearer secret for that hook; required for each |
+| `NOTES_HOOK_<NAME>_LABEL` | the name | What the page calls that hook |
 | `NOTES_JEV_KEY` | empty | TypeSafe API key; empty turns Jev suggestions off |
 | `NOTES_JEV_URL` | `https://api.typesafe.ai/v1` | TypeSafe API base URL |
 | `NOTES_JEV_MODEL` | `jev-latest` | |

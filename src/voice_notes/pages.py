@@ -6,7 +6,8 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-from .config import Config, MailTarget
+from . import inbox
+from .config import Config, InboxTarget, MailTarget
 from .i18n import LANG, NAMES, SCRIPT, t
 from .store import DONE, FAILED, Note
 
@@ -244,13 +245,13 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 
 
 def label(target: str, own: dict[str, str] | None = None) -> str:
-    """A target as the page names it; `own` holds what the person calls theirs."""
+    """A target as the page names it; `own` holds those with a name of their own."""
     if own and target in own:
         return own[target]
     if target == "work":
         return t("Work mail")
     if target.startswith("inbox:"):
-        return t("Inbox: {name}", name=target.removeprefix("inbox:"))
+        return t("Inbox: {name}", name=target.removeprefix("inbox:").capitalize())
     if target.startswith("hook:"):
         return target.removeprefix("hook:").capitalize()
     names = {
@@ -371,11 +372,11 @@ def _note(
         sent += _problem("Mail failed: {error}", n.mail_error)
     if n.filed_at:
         text = "Filed to the {name} inbox {when} {via}"
-        sent += _went(t(text, name=n.filed_to, when=when(n.filed_at), via=via))
+        sent += _went(t(text, name=n.filed_to.capitalize(), when=when(n.filed_at), via=via))
     if n.created_at:
         what = " ".join(x for x in (n.created_when, n.created_title) if x)
         text = ADDED.get(n.created_kind, "Added to {name}: {what} {via}")
-        text = t(text, name=n.created_kind.removeprefix("hook:"), what=what, via=via)
+        text = t(text, name=label(n.created_kind, own), what=what, via=via)
         link = (
             f' <a href="{escape(n.created_link)}" target="_blank" rel="noopener">{t("open")}</a>'
             if n.created_link.startswith("https://")
@@ -525,7 +526,7 @@ def index(
         f'<button class="main">{t("Record")}</button> <span class="status"></span></form>'
     )
     body = _said(message) + recorder
-    body += _notes(notes, when, targets, categories, "/", cfg.mail_names)
+    body += _notes(notes, when, targets, categories, "/", cfg.names)
     return page(cfg, t("Notes"), body, "/")
 
 
@@ -540,7 +541,7 @@ def archive(
     message: str = "",
 ) -> str:
     """Archived notes (transcript only), filtered by category through chips."""
-    own = cfg.mail_names
+    own = cfg.names
     total = sum(counts.values())
     chips = f'<a class="chip{" on" if current is None else ""}" href="/archive">'
     chips += f"{t('All ({n})', n=total)}</a>"
@@ -627,7 +628,7 @@ def _mails(cfg: Config, draft: MailTarget | None, error: str) -> str:
     active = [m for m in cfg.mails if not m.removed]
     for m in active:
         open_ = draft is not None and draft.id == m.id
-        name = escape(label(m.id, cfg.mail_names))
+        name = escape(label(m.id, cfg.names))
         gone = t("Remove this target? Notes that went there stay.")
         remove = (
             f'<p class="muted">{t("Without an address it is off.")}</p>'
@@ -657,17 +658,49 @@ def _mails(cfg: Config, draft: MailTarget | None, error: str) -> str:
     return off + out
 
 
+def _inboxes(cfg: Config, draft: InboxTarget | None, error: str) -> str:
+    """The inboxes this person may use, each folded behind its name; nothing for anyone else."""
+    spaces = inbox.mounted(cfg)
+    if not spaces:
+        return ""
+    out = f"<h3>{t('To a Claude inbox')}</h3><p>"
+    out += t("A Claude session reads a note there as a request from you.") + "</p>"
+    for s in spaces:
+        shown = InboxTarget(s, cfg.inboxes[s], s not in cfg.inboxes_off)
+        state = ", ".join(shown.keywords) if shown.on else t("off")
+        typed = draft if draft is not None and draft.space == s else None
+        now = typed or shown
+        said = f'<p class="error">{escape(error)}</p>' if typed else ""
+        out += (
+            f'<details class="card target"{" open" if typed else ""}>'
+            f"<summary>{escape(s.capitalize())} "
+            f'<span class="muted">{escape(state)}</span></summary>'
+            '<form class="settings" method="post" action="/settings/inbox">'
+            f'<input type="hidden" name="space" value="{escape(s)}">{said}'
+            + _field(
+                "keywords",
+                t("Words, separated by commas"),
+                ", ".join(now.keywords),
+                focus=bool(typed),
+            )
+            + f'<p><label><input type="checkbox" name="on"{" checked" if now.on else ""}> '
+            f"{t('Notes may go here')}</label></p>"
+            f'<button class="main">{t("Save")}</button></form></details>'
+        )
+    return out
+
+
 def settings(
     cfg: Config,
     lang: str = "",
     message: str = "",
     error: str = "",
-    draft: MailTarget | None = None,
+    draft: MailTarget | InboxTarget | None = None,
 ) -> str:
     who = escape(t("Signed in as {email}.", email=cfg.user_email)) if cfg.user_email else ""
     langs = _options([("", t("Same as the device")), *((k, v) for k, v in NAMES.items())], lang)
     said = f'<p class="status">{escape(message)}</p>' if message else ""
-    # What was wrong with a mail target stands in its form, which the browser scrolls to.
+    # What was wrong with a target stands in its form, which the browser scrolls to.
     said += f'<p class="error">{escape(error)}</p>' if error and draft is None else ""
     fields = _field(
         "calendar_keywords", t("Words for the calendar"), ", ".join(cfg.calendar_keywords)
@@ -694,7 +727,8 @@ def settings(
 <h2>{t("Sending notes on")}</h2>
 <p>{how}</p>
 <h3>{t("By mail")}</h3>
-{_mails(cfg, draft, error)}
+{_mails(cfg, draft if isinstance(draft, MailTarget) else None, error)}
+{_inboxes(cfg, draft if isinstance(draft, InboxTarget) else None, error)}
 <h3>{t("To Google")}</h3>
 <form class="settings" method="post" action="/settings">{fields}
 <button class="main">{t("Save")}</button></form>"""
