@@ -256,6 +256,11 @@ just dev    # serve on :8080 with throwaway secrets, data in .data/
 **Need a hand?** Give your AI assistant the link to this repository and ask it to help you set up the server and the watch app:
 https://github.com/OliverKrr/voice-notes
 
+## Support
+
+voice-notes is free. If it is useful to you, you can
+[leave a tip on Ko-fi](https://ko-fi.com/oliverkrr). It is optional and unlocks nothing.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
