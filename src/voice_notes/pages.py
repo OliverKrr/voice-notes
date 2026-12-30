@@ -244,6 +244,93 @@ document.querySelectorAll('button[data-share]').forEach(function (b) {
 """
 
 
+# Notifications (push.py). The settings page subscribes this device; the service worker shows what
+# arrives. Its scope is the page's place behind the proxy, taken from the form like the recorder's.
+PUSH_JS = """
+var push = document.getElementById('push');
+if (push) (function () {
+  var out = push.querySelector('.status'), at = push.action.replace(/push$/, ''), reg, sub;
+  var buttons = Array.prototype.slice.call(push.querySelectorAll('button'));
+  var show = function (text, on) {
+    out.textContent = text;
+    buttons.forEach(function (b) { b.hidden = on === null || (b.value === 'on') === on; });
+  };
+  var failed = function (e) { show(say('That did not work: ') + e.message, reg ? !!sub : null); };
+  var bytes = function (s) {
+    return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) {
+      return c.charCodeAt(0); });
+  };
+  var post = async function (what) {
+    var j = sub ? sub.toJSON() : { keys: {} };
+    var r = await fetch(push.action, { method: 'POST', credentials: 'same-origin',
+      body: new URLSearchParams({ what: what, endpoint: j.endpoint || '',
+        p256dh: j.keys.p256dh || '', auth: j.keys.auth || '',
+        device: (/iPhone|iPad|Android|Macintosh|Windows|Linux/.exec(navigator.userAgent) || [''])[0]
+      }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+  };
+  var state = function () {
+    show(say(sub ? 'On for this device.' : 'Off for this device.'), !!sub);
+  };
+  var act = {
+    on: async function () {
+      if (await Notification.requestPermission() !== 'granted') {
+        show(say('Your browser blocks notifications for this page.'), false);
+        return;
+      }
+      show(say('Turning on…'), null);
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true,
+        applicationServerKey: bytes(push.dataset.key) });
+      await post('on');
+      state();
+    },
+    off: async function () {
+      await post('off');
+      await sub.unsubscribe();
+      sub = null;
+      state();
+    },
+    test: async function () {
+      await post('test');
+      out.textContent = say('Sent. It arrives within seconds.');
+    }
+  };
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () { act[b.value]().catch(failed); });
+  });
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    show(say('Not possible in this browser. On an iPhone, open the page from the home screen.'),
+      null);
+    return;
+  }
+  (async function () {
+    await navigator.serviceWorker.register(at + 'sw.js', { scope: at });
+    reg = await navigator.serviceWorker.getRegistration(at);
+    sub = await reg.pushManager.getSubscription();
+    if (sub) await post('on');
+    state();
+  })().catch(failed);
+})();
+"""
+
+SW_JS = """
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('push', function (ev) {
+  var m = {};
+  try { m = ev.data.json(); } catch (e) { /* shown without text */ }
+  ev.waitUntil(self.registration.showNotification(m.title || 'Voice notes', {
+    body: m.body || '', tag: m.tag || undefined, renotify: !!m.tag,
+    icon: self.registration.scope + 'static/icon-192.png', data: m.url || '' }));
+});
+self.addEventListener('notificationclick', function (ev) {
+  ev.notification.close();
+  var to = new URL(ev.notification.data, self.registration.scope).href;
+  if (to.indexOf(self.registration.scope) !== 0) to = self.registration.scope;
+  ev.waitUntil(self.clients.openWindow(to));
+});
+"""
+
+
 def label(target: str, own: dict[str, str] | None = None) -> str:
     """A target as the page names it; `own` holds those with a name of their own."""
     if own and target in own:
@@ -289,7 +376,7 @@ def page(cfg: Config, title: str, body: str, here: str = "") -> str:
         f"{install}<title>{tab}</title><style>{STYLE}</style></head>"
         f'<body{words}><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
         f'<a href="/">{name}</a> <span>· {escape(title)}</span></h1><nav>{places}</nav></header>'
-        f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}</script></body></html>"
+        f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}{PUSH_JS}</script></body></html>"
     )
 
 
@@ -570,6 +657,20 @@ UNLINKED = (
 )
 
 
+def _push(key: str) -> str:
+    if not key:
+        return ""
+    how = t("One message per note that comes in: where it went, or that it waits here.")
+    return (
+        f"<h2>{t('Notifications')}</h2><p>{how}</p>"
+        f'<form id="push" method="post" action="/push" data-key="{escape(key)}">'
+        '<p class="status">…</p><div class="row">'
+        f'<button type="button" class="main" value="on" hidden>{t("Turn on")}</button>'
+        f'<button type="button" value="test" hidden>{t("Send a test")}</button>'
+        f'<button type="button" value="off" hidden>{t("Turn off")}</button></div></form>'
+    )
+
+
 def _google(cfg: Config) -> str:
     if cfg.google_linked:
         allowed = {
@@ -696,6 +797,7 @@ def settings(
     message: str = "",
     error: str = "",
     draft: MailTarget | InboxTarget | None = None,
+    push_key: str = "",
 ) -> str:
     who = escape(t("Signed in as {email}.", email=cfg.user_email)) if cfg.user_email else ""
     langs = _options([("", t("Same as the device")), *((k, v) for k, v in NAMES.items())], lang)
@@ -723,6 +825,7 @@ def settings(
 <p>Upload token <button type="button" data-copy="token">{t("Copy")}</button><br>
 <code id="token">{escape(cfg.upload_token)}</code></p>
 <p>{keep}</p>
+{_push(push_key)}
 {_google(cfg)}
 <h2>{t("Sending notes on")}</h2>
 <p>{how}</p>

@@ -33,8 +33,9 @@ def used() -> set[str]:
 def test_every_text_has_its_translation_and_none_is_left_over():
     assert used() == set(i18n.DE)
     assert all(fields(en) == fields(de) for en, de in i18n.DE.items())
-    js = pages.SHARE_JS + pages.SELECT_JS + pages.RECORD_JS
+    js = pages.SHARE_JS + pages.SELECT_JS + pages.RECORD_JS + pages.PUSH_JS
     said = set(re.findall(r"say\('([^']+)'\)", js)) | {"None", "All", " note", " notes"}
+    said |= {"On for this device.", "Off for this device."}
     assert said == set(i18n.SCRIPT)
 
 

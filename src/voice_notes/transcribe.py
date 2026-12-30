@@ -8,6 +8,7 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -17,7 +18,7 @@ import httpx
 from . import extract, hooks, inbox, jev, mail, route
 from .config import Config
 from .google import Google
-from .store import FORMATS, Store
+from .store import FORMATS, Note, Store
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,8 @@ class Worker:
         self._google = google or Google(cfg)
         self._post = post
         self._queue: queue.Queue[str] = queue.Queue()
+        # Told once what became of a note that came in: the note, its target and whether it went.
+        self.tell: Callable[[Note, str, bool], None] | None = None
 
     def configure(self, cfg: Config) -> None:
         """Take over changed settings; the next note uses them."""
@@ -77,35 +80,45 @@ class Worker:
             self.process(self._queue.get())
 
     def process(self, note_id: str) -> None:
+        outcome = self._process(note_id)
+        note = self._store.get(note_id)
+        if outcome is None or note is None or self.tell is None:
+            return
+        try:
+            self.tell(note, *outcome)
+        except Exception as e:  # the note is where it belongs, with or without a message
+            log.warning("telling about %s failed: %s", note_id, e)
+
+    def _process(self, note_id: str) -> tuple[str, bool] | None:
+        """Transcribe the note and send it where it belongs. Answers its target ("" for none) and
+        whether it went there; None when there is nothing new to tell."""
         note = self._store.get(note_id)
         if note is None:
-            return
+            return None
         if not self._cfg.stt_key:
             self._store.mark_failed(note_id, "no transcription key configured")
-            return
+            return "", False
         try:
             text = self._fn(self._cfg, self._store.audio_path(note_id).read_bytes(), note.fmt)
         except Exception as e:  # any failure leaves the audio and shows a retry button
             log.warning("transcription of %s failed: %s", note_id, e)
             self._store.mark_failed(note_id, _short(e))
-            return
+            return "", False
         self._store.set_transcript(note_id, text)
         jev_pick = self.suggest(note_id, text)
         # Sent on its own once; a later "transcribe again" does not send it a second time.
         if note.mailed_at or note.filed_at or note.created_at or note.archived_at:
-            return
+            return None
         routes = self.routes()
         # Addressed by the watch app at upload (or picked on the page before the transcript
         # came back): that inbox wins over keywords.
         if note.category.startswith("inbox:") and note.category in {r.target for r in routes}:
-            self.send(note_id, note.category, "watch")
-            return
+            return note.category, self.send(note_id, note.category, "watch")
         hit = route.match(text, routes)
         if hit:
-            self.send(note_id, hit[0].target, "keyword")
-            return
+            return hit[0].target, self.send(note_id, hit[0].target, "keyword")
         if jev_pick is None:
-            return
+            return "", False
         if not note.category:
             self._store.set_category(note_id, jev_pick.target)
         sendable = jev_pick.target in {r.target for r in routes}
@@ -113,7 +126,8 @@ class Worker:
         if jev_pick.target in mails and not mails[jev_pick.target].jev:
             sendable = False
         if sendable and 0 < self._cfg.jev_send_min <= jev_pick.confidence:
-            self.send(note_id, jev_pick.target, "jev")
+            return jev_pick.target, self.send(note_id, jev_pick.target, "jev")
+        return "", False
 
     def suggest(self, note_id: str, text: str) -> jev.Suggestion | None:
         """Ask Jev where the note would go and store the answer; the caller decides on sending."""

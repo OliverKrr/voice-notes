@@ -212,6 +212,16 @@ holds the base styles and colours, light and dark.
 **Several notes at once:** "Select" on either page turns the cards into a short list to tick, with
 send, category, archive, share and delete for all ticked ones (`POST /notes/bulk`).
 
+## Notifications
+
+With `NOTES_PUSH_DIR` set, the settings page can switch on notifications for a device: one message per note that
+comes in, saying where it went, that it could not be sent or transcribed, or that it waits on the page. What
+somebody does on the page itself is not announced.
+
+The service opens no connection for this. It writes JSON files into that directory (`src/voice_notes/push.py`
+describes them), and a Web Push sender on the same host delivers them; you bring that sender. It has to leave its VAPID
+public key there as `public-key`, delete each file it has read, and check the endpoints it is given.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -229,6 +239,7 @@ send, category, archive, share and delete for all ticked ones (`POST /notes/bulk
 | `NOTES_STT_KEY` | empty | API key; without one every note shows "transcription failed" |
 | `NOTES_STT_MODEL` | `whisper-large-v3` | Model name at that endpoint |
 | `NOTES_STT_LANGUAGE` | `de` | Empty lets the model detect it |
+| `NOTES_PUSH_DIR` | empty | Directory a push sender reads (see Notifications); empty: none are offered |
 | `NOTES_TIMEZONE` | `Europe/Berlin` | For the dates on the page |
 | `NOTES_SMTP_HOST` | empty | SMTP server (STARTTLS); empty turns work mail off |
 | `NOTES_SMTP_PORT` | `587` | |

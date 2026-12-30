@@ -19,11 +19,11 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import inbox, route
+from . import inbox, push, route
 from .config import Config, InboxTarget, MailTarget, words
 from .i18n import t as text
 from .pages import label
-from .store import Store
+from .store import Note, Store
 from .transcribe import Worker
 
 log = logging.getLogger(__name__)
@@ -188,7 +188,14 @@ class Tenants:
         home.mkdir(parents=True, exist_ok=True)
         cfg = self._config(email, home)
         store = Store(home)
-        return Tenant(email, home, cfg, store, self._make(cfg, store))
+        t = Tenant(email, home, cfg, store, self._make(cfg, store))
+
+        def tell(note: Note, target: str, sent: bool) -> None:
+            if (lang := _read(home / "profile.json").get("push")) and push.key(t.cfg):
+                push.tell(t.cfg, note, target, sent, self.language(email) or str(lang))
+
+        t.worker.tell = tell
+        return t
 
     def _config(self, email: str, home: Path) -> Config:
         """The shared settings, the environment's personal ones for the owner, then the saved."""
@@ -370,6 +377,29 @@ class Tenants:
         with self._lock:
             path = t.dir / "profile.json"
             _write(path, _read(path) | {"email": t.email, "lang": lang})
+
+    def push(self, t: Tenant, form: dict[str, str], lang: str) -> None:
+        """Switch notifications on or off for one device, or send it a test. KeyError: neither.
+        The sender checks the subscription. The device's language is kept for the messages."""
+        what = form.get("what")
+        if what == "on":
+            keys = {k: form.get(k, "")[:200] for k in ("p256dh", "auth")}
+            endpoint = form.get("endpoint", "")[:2000]
+            sub = {"endpoint": endpoint, "keys": keys}
+            device = form.get("device", "")[:40]
+            push.write(t.cfg, {"type": "subscribe", "subscription": sub, "device": device})
+            with self._lock:
+                path = t.dir / "profile.json"
+                _write(path, _read(path) | {"email": t.email, "push": lang})
+        elif what == "off":
+            push.write(t.cfg, {"type": "unsubscribe", "endpoint": form.get("endpoint", "")[:2000]})
+        elif what == "test":
+            title, body = t.cfg.app_name, text("Notifications work.")
+            push.write(
+                t.cfg, {"type": "push", "title": title, "body": body, "url": "", "tag": "test"}
+            )
+        else:
+            raise KeyError(what)
 
     def link_google(self, t: Tenant, refresh_token: str, scopes: tuple[str, ...]) -> None:
         with self._lock:

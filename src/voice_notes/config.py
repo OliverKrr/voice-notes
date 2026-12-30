@@ -107,6 +107,8 @@ class Config:
     google_web_client_id: str = ""
     google_web_client_secret: str = ""
     google_redirect_uri: str = ""
+    # Where a push sender on this host picks up notifications (push.py). None: none are offered.
+    push_dir: Path | None = None
     # Other services a note can be handed to, by name.
     hooks: dict[str, "Hook"] = field(default_factory=dict)
 
@@ -213,6 +215,7 @@ class Config:
             google_web_client_id=env.get("NOTES_GOOGLE_WEB_CLIENT_ID", ""),
             google_web_client_secret=env.get("NOTES_GOOGLE_WEB_CLIENT_SECRET", ""),
             google_redirect_uri=env.get("NOTES_GOOGLE_REDIRECT_URI", ""),
+            push_dir=Path(env["NOTES_PUSH_DIR"]) if env.get("NOTES_PUSH_DIR") else None,
             hooks=parse_hooks(env.get("NOTES_HOOKS", ""), dict(env)),
         )
 

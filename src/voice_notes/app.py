@@ -16,9 +16,15 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 
-from . import connect, pages
+from . import connect, pages, push
 from .config import Config
 from .i18n import LANG, choose, t
 from .store import DONE, FAILED, FORMATS, NOTE_ID, Store, StoreError
@@ -298,7 +304,9 @@ def create_app(
             "linked": t("Google is linked."),
             "unlinked": t(pages.UNLINKED),
         }
-        return pages.settings(me.cfg, tenants.language(me.email), messages.get(said, ""))
+        return pages.settings(
+            me.cfg, tenants.language(me.email), messages.get(said, ""), push_key=push.key(me.cfg)
+        )
 
     @app.post("/language")
     def language(me: Me, lang: Annotated[Literal["", "de", "en"], Form()] = "") -> RedirectResponse:
@@ -316,7 +324,10 @@ def create_app(
         except SettingsError as e:
             lang = tenants.language(me.email)
             return HTMLResponse(
-                pages.settings(me.cfg, lang, error=str(e), draft=e.draft), status_code=400
+                pages.settings(
+                    me.cfg, lang, error=str(e), draft=e.draft, push_key=push.key(me.cfg)
+                ),
+                status_code=400,
             )
         return RedirectResponse("/settings?said=saved", status_code=303)
 
@@ -344,6 +355,21 @@ def create_app(
             me, request, lambda form: tenants.save_inbox(me, form.get("space", ""), form)
         )
 
+    @app.get("/sw.js")
+    def service_worker(_me: Me) -> Response:
+        return Response(pages.SW_JS, media_type="text/javascript")
+
+    @app.post("/push")
+    async def notifications(me: Me, request: Request) -> dict:
+        if not push.key(me.cfg):
+            raise HTTPException(404, "no push sender configured")
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            tenants.push(me, form, LANG.get())
+        except KeyError as e:
+            raise HTTPException(404, "on, off or test") from e
+        return {"ok": True}
+
     @app.post("/google/connect")
     def google_connect(me: Me) -> RedirectResponse:
         if not me.cfg.can_link_google:
@@ -357,7 +383,13 @@ def create_app(
             token, scopes = connect.finish(me.cfg, me.pending, state, code)
         except (connect.ConnectError, httpx.HTTPError) as e:
             return HTMLResponse(
-                pages.settings(me.cfg, tenants.language(me.email), error=str(e)), status_code=400
+                pages.settings(
+                    me.cfg,
+                    tenants.language(me.email),
+                    error=str(e),
+                    push_key=push.key(me.cfg),
+                ),
+                status_code=400,
             )
         tenants.link_google(me, token, scopes)
         return RedirectResponse("/settings?said=linked", status_code=303)

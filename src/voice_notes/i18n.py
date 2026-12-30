@@ -92,6 +92,18 @@ DE = {
     "Fri": "Fr",
     "Sat": "Sa",
     "Sun": "So",
+    # notifications
+    "Note not transcribed": "Notiz nicht umgeschrieben",
+    "Sent: {name}": "Gesendet: {name}",
+    "Not sent: {name}": "Nicht gesendet: {name}",
+    "New note": "Neue Notiz",
+    "Notifications work.": "Benachrichtigungen funktionieren.",
+    "Notifications": "Benachrichtigungen",
+    "One message per note that comes in: where it went, or that it waits here.": "Eine Nachricht "
+    "pro Notiz, die ankommt: wohin sie ging, oder dass sie hier wartet.",
+    "Turn on": "Einschalten",
+    "Turn off": "Ausschalten",
+    "Send a test": "Test senden",
     # settings
     "Signed in as {email}.": "Angemeldet als {email}.",
     "Language": "Sprache",
@@ -184,6 +196,15 @@ SCRIPT = {
     'Send # to "@"?': '# an "@" senden?',
     "Copied": "Kopiert",
     "Voice note": "Sprachnotiz",
+    "That did not work: ": "Das ging nicht: ",
+    "On for this device.": "Auf diesem Gerät an.",
+    "Off for this device.": "Auf diesem Gerät aus.",
+    "Your browser blocks notifications for this page.": "Dein Browser blockiert Benachrichtigungen "
+    "für diese Seite.",
+    "Turning on…": "Wird eingeschaltet …",
+    "Sent. It arrives within seconds.": "Gesendet. Er kommt in wenigen Sekunden an.",
+    "Not possible in this browser. On an iPhone, open the page from the home screen.": "In diesem "
+    "Browser geht es nicht. Öffne die Seite auf dem iPhone vom Home-Bildschirm aus.",
 }
 
 
