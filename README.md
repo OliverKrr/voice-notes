@@ -10,6 +10,8 @@ address, Google Calendar or Tasks, your AI coach's journal, or a folder an agent
 
 ![You speak into the watch, your server writes it down, and the first word sorts it to mail, calendar or an agent](docs/flow.svg)
 
+The same with pictures, and what goes well with it: [oliverkrr.de/projects/voice-notes](https://oliverkrr.de/projects/voice-notes/)
+
 | Notes | Archive | Settings |
 | --- | --- | --- |
 | <img src="docs/screenshots/notes-page.png" width="270" alt="Two notes with audio and transcript; one became a calendar entry, the other has a suggestion where to send it"> | <img src="docs/screenshots/archive.png" width="270" alt="Notes that were sent on, with filters for the coach, tasks, work mail and an inbox"> | <img src="docs/screenshots/settings.png" width="270" alt="The settings for sending notes on by their first word"> |
