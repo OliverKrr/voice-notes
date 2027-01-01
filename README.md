@@ -18,8 +18,8 @@ The same with pictures, and what goes well with it: [oliverkrr.de/projects/voice
 
 ## Run your own
 
-You need a host that runs Docker and is reachable over HTTPS from the phone (a Raspberry Pi or
-any small VPS works), an API key for an OpenAI-compatible Whisper endpoint (the default is
+You need a host that runs Docker and is reachable over HTTPS from the phone (a Raspberry Pi,
+a Debian VM on Proxmox or any small VPS works), an API key for an OpenAI-compatible Whisper endpoint (the default is
 [Scaleway](https://www.scaleway.com/en/generative-apis/), which runs in Paris), and a reverse proxy
 that authenticates you for the web page.
 
