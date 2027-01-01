@@ -2,6 +2,7 @@
 
 import json
 import stat
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -123,6 +124,76 @@ def test_without_a_connection_the_inbox_takes_it_as_before(tmp_path, server):
     connect(client, who=OWNER)
     talk(client, t, "w2")
     assert len(list((root / "coach").iterdir())) == 1 and log == [(route.COACH, OWNER, "w2")]
+
+
+@pytest.fixture
+def both(tmp_path, server):
+    """The owner with a coaching server and an inbox that share the word coach."""
+    root = tmp_path / "inbox"
+    (root / "coach").mkdir(parents=True)
+
+    def make(transcript="hallo"):
+        extra = {"inbox_dir": root, "inboxes": {"coach": ("coach", "training")}, "coach_url": URL}
+        client, tenants, log = service(tmp_path / "data", transcript, **extra)
+        connect(client, who=OWNER)
+        return client, tenants.get(OWNER), log, lambda: len(list((root / "coach").iterdir()))
+
+    return make
+
+
+def words(client, keywords, who=OWNER, **first):
+    data = {"keywords": keywords} | first
+    return client.post("/settings/coach/words", headers=as_user(who), data=data)
+
+
+def test_one_picks_which_coach_gets_the_watch_and_shared_words(both):
+    client, t, log, filed = both("Coach: Wade zieht")
+    put(client, "n1", 0, 1, b"x", headers=bearer(t))
+    talk(client, t, "w1")
+    assert filed() == 0 and len(log) == 2
+    assert words(client, "coach, journal", first="inbox").status_code == 303
+    put(client, "n2", 0, 1, b"x", headers=bearer(t))
+    talk(client, t, "w2")
+    assert filed() == 2 and len(log) == 2
+    page = client.get("/settings", headers=as_user(OWNER)).text
+    assert '<option value="inbox" selected' in page and "coach, journal" in page
+    # An inbox that is switched off takes nothing: the journal is the coach again.
+    client.post("/settings/inbox", headers=as_user(OWNER), data={"space": "coach"})
+    talk(client, t, "w3")
+    assert filed() == 2 and len(log) == 3
+    assert 'name="first"' not in client.get("/settings", headers=as_user(OWNER)).text
+
+
+def test_a_word_only_one_coach_has_reaches_that_one(both):
+    client, t, log, filed = both("Journal: Wade zieht")
+    words(client, "journal", first="inbox")
+    put(client, "n1", 0, 1, b"x", headers=bearer(t))
+    assert filed() == 0 and log == [(route.COACH, OWNER, "n1")]
+
+
+def test_jev_is_asked_about_the_chosen_coach_only(both):
+    client, t, _, _ = both()
+    asked = []
+    t.worker._ask = lambda _cfg, _text, options: asked.append(set(options)) or 1 / 0
+    for first, other in (("journal", route.COACH_INBOX), ("inbox", route.COACH)):
+        words(client, "coach", first=first)
+        t.worker._cfg = replace(t.worker._cfg, jev_key="k")
+        t.worker.suggest("n1", "Wade zieht")
+        pair = {route.COACH, route.COACH_INBOX}
+        assert pair - asked[-1] == {other}
+
+
+def test_the_words_are_checked_and_survive_a_restart(tmp_path, server):
+    client, tenants, _ = service(tmp_path, coach_url=URL)
+    assert words(client, "trainer", OTHER).status_code == 404  # nothing connected
+    connect(client)
+    assert words(client, "termin", OTHER).status_code == 400
+    assert words(client, "Trainer, trainer", OTHER).status_code == 303
+    again = Tenants(tenants._base).get(OTHER).cfg
+    assert again.coach_keywords == ("trainer",) and not again.coach_inbox_first
+    assert words(client, "", OTHER).status_code == 303
+    assert tenants.get(OTHER).cfg.coach_keywords == ()
+    assert tenants.get(OWNER).cfg.coach_keywords == ("coach", "coaching")
 
 
 def test_not_offered_without_an_address(tmp_path, server):

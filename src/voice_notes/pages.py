@@ -797,22 +797,37 @@ def _coach(cfg: Config) -> str:
     if not cfg.coach_url:
         return ""
     what = t(
-        "“Talk to coach” on the watch, and notes that start with one of these words, go to your "
-        "coaching journal: {words}. Your coach reads them at the next session.",
-        words=", ".join(cfg.coach_keywords),
-    )
-    where = t("Create the key on the account page of your coaching server, under “Voice notes”.")
-    form = (
-        f'<form class="settings" method="post" action="/settings/coach"><p>{escape(where)}</p>'
-        f'<p><label>{t("Key")}<br><input type="password" name="key" autocomplete="off" required>'
-        f'</label></p><button class="main">{t("Connect")}</button></form>'
+        "The coaching journal of your coaching server. Your coach reads it at the next session."
     )
     if cfg.coach_key:
         gone = t("Disconnect the coach?")
+        both = inbox.coaches(cfg)
+        choices = [("journal", t("Coaching journal")), ("inbox", label(route.COACH_INBOX))]
+        picked = "inbox" if cfg.coach_inbox_first else "journal"
+        first = (
+            f"<p><label>{t('“Talk to coach” on the watch goes to')}<br>"
+            f'<select name="first">{_options(choices, picked)}</select></label></p>'
+            f"<p>{t('A word that both have goes there too. A note never goes to both.')}</p>"
+            if both
+            else f"<p>{t('“Talk to coach” on the watch goes there too.')}</p>"
+        )
         form = (
+            '<form class="settings" method="post" action="/settings/coach/words">'
+            + _field("keywords", t("Words, separated by commas"), ", ".join(cfg.coach_keywords))
+            + f'{first}<button class="main">{t("Save")}</button></form>'
             f'<p>{t("Connected.")}</p><form method="post" action="/settings/coach" '
             f"onsubmit=\"return confirm('{gone}')\">"
             f'<button class="danger">{t("Disconnect")}</button></form>'
+        )
+    else:
+        where = t(
+            "Create the key on the account page of your coaching server, under “Voice notes”."
+        )
+        form = (
+            f'<form class="settings" method="post" action="/settings/coach"><p>{escape(where)}</p>'
+            f"<p><label>{t('Key')}<br>"
+            '<input type="password" name="key" autocomplete="off" required>'
+            f'</label></p><button class="main">{t("Connect")}</button></form>'
         )
     return f"<h3>{t('To your coach')}</h3><p>{escape(what)}</p>{form}"
 

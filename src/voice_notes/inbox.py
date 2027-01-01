@@ -31,6 +31,11 @@ def available(cfg: Config) -> list[str]:
     return [s for s in mounted(cfg) if s not in cfg.inboxes_off]
 
 
+def coaches(cfg: Config) -> bool:
+    """Whether this person has both coaches, a coaching server and an inbox, and so a choice."""
+    return cfg.can_coach and "coach" in available(cfg)
+
+
 def file(cfg: Config, note: Note, space: str) -> Path:
     if space not in available(cfg):
         raise FileNotFoundError(f"no inbox for {space}")

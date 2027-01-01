@@ -125,8 +125,10 @@ def _check_words(cfg: Config, own: str, new: tuple[str, ...], old: tuple[str, ..
     if cfg.can_coach:
         others.append((route.COACH, "", cfg.coach_keywords))
     others += [(f"inbox:{s}", "", cfg.inboxes[s]) for s in inbox.mounted(cfg)]
+    # Of these two the person picks which one a shared word means (Config.coach_inbox_first).
+    coaches = {route.COACH, route.COACH_INBOX}
     for target, name, keywords in others:
-        if target != own:
+        if target != own and not {target, own} <= coaches:
             for k in keywords:
                 taken.setdefault(route.normal(k), name or label(target))
     known = {route.normal(k) for k in old}
@@ -218,6 +220,10 @@ class Tenants:
             over["mail_targets"] = _mails(profile["targets"], base.mails)
         if base.inbox_dir is not None:
             over |= _inboxes(profile.get("inboxes", {}), base)
+        coach = profile.get("coach", {})
+        if "keywords" in coach:
+            over["coach_keywords"] = tuple(coach["keywords"])
+        over["coach_inbox_first"] = coach.get("inbox_first") is True
         secret = _read(home / "secrets.json")
         if token := secret.get("upload_token"):
             over["upload_token"] = token
@@ -393,6 +399,22 @@ class Tenants:
                 raise SettingsError(text("The coaching server does not know this key."))
         with self._lock:
             self._save_secret(t.dir, coach_key=key)
+            self._reload(t)
+
+    def save_coach_words(self, t: Tenant, form: dict[str, str]) -> None:
+        """The words for the coaching journal and, for who has both, which coach comes first.
+        KeyError: this person has connected no coaching server."""
+        with self._lock:
+            if not t.cfg.can_coach:
+                raise KeyError("coach")
+            typed = dict.fromkeys(words(form.get("keywords", "")[:500]))
+            new = tuple(k for k in typed if route.normal(k))
+            _check_words(t.cfg, route.COACH, new, t.cfg.coach_keywords)
+            # Without the choice on the page (the inbox is off or not theirs) it stays as it was.
+            first = form.get("first", "inbox" if t.cfg.coach_inbox_first else "journal")
+            saved = {"keywords": list(new), "inbox_first": first == "inbox"}
+            profile = _read(t.dir / "profile.json")
+            _write(t.dir / "profile.json", profile | {"email": t.email, "coach": saved})
             self._reload(t)
 
     def language(self, email: str) -> str:

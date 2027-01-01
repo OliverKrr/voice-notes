@@ -24,7 +24,7 @@ from fastapi.responses import (
     Response,
 )
 
-from . import connect, pages, push, route
+from . import connect, inbox, pages, push, route
 from .config import Config
 from .i18n import LANG, choose, t
 from .store import DONE, FAILED, FORMATS, NOTE_ID, Store, StoreError
@@ -171,6 +171,8 @@ def create_app(
             note = me.store.get(note_id)
             if note is not None and not note.category:
                 coach = target == "coach" and me.cfg.can_coach
+                if coach and me.cfg.coach_inbox_first and inbox.coaches(me.cfg):
+                    coach = False
                 me.store.set_category(note_id, route.COACH if coach else f"inbox:{target}")
         if res.joined:
             me.worker.enqueue(note_id)
@@ -363,6 +365,10 @@ def create_app(
     @app.post("/settings/coach", response_model=None)
     def save_coach(me: Me, key: Annotated[str, Form()] = "") -> HTMLResponse | RedirectResponse:
         return attempt(me, lambda: tenants.connect_coach(me, key))
+
+    @app.post("/settings/coach/words", response_model=None)
+    async def save_coach_words(me: Me, request: Request) -> HTMLResponse | RedirectResponse:
+        return await save(me, request, lambda form: tenants.save_coach_words(me, form))
 
     @app.get("/sw.js")
     def service_worker(_me: Me) -> Response:

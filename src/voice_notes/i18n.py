@@ -128,10 +128,13 @@ DE = {
     "To Google": "An Google",
     "Coach": "Coach",
     "To your coach": "An deinen Coach",
-    "“Talk to coach” on the watch, and notes that start with one of these words, go to your "
-    "coaching journal: {words}. Your coach reads them at the next session.": "„Talk to coach“ auf "
-    "der Uhr und Notizen, die mit einem dieser Wörter beginnen, gehen in dein Coaching-Journal: "
-    "{words}. Dein Coach liest sie in der nächsten Session.",
+    "The coaching journal of your coaching server. Your coach reads it at the next session.": "Das "
+    "Coaching-Journal deines Coaching-Servers. Dein Coach liest es in der nächsten Session.",
+    "Coaching journal": "Coaching-Journal",
+    "“Talk to coach” on the watch goes to": "„Talk to coach“ auf der Uhr geht an",
+    "A word that both have goes there too. A note never goes to both.": "Ein Wort, das beide "
+    "haben, geht auch dorthin. Eine Notiz geht nie an beide.",
+    "“Talk to coach” on the watch goes there too.": "„Talk to coach“ auf der Uhr geht auch dorthin.",
     "Create the key on the account page of your coaching server, under “Voice notes”.": "Den "
     "Schlüssel erstellst du auf der Kontoseite deines Coaching-Servers unter „Sprachnotizen“.",
     "Key": "Schlüssel",

@@ -163,11 +163,11 @@ any target, and the page shows where a note went or why it failed.
 - **Coaching journal** (`NOTES_COACH_URL` set): the note goes to a
   [coaching-mcp](https://github.com/OliverKrr/coaching-mcp) server, into the journal of the person whose
   key it carries. Each person enters their own key on the settings page; the server checks it before it
-  is saved. Keywords: `NOTES_COACH_KEYWORDS`. See [Talk to an AI coach](#talk-to-an-ai-coach).
+  is saved. Keywords: `NOTES_COACH_KEYWORDS`, until the person changes them on the settings page. See [Talk to an AI coach](#talk-to-an-ai-coach).
 - **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
   hand-over sends `target=coach`) files the note into that space's inbox right after
   transcription, without a spoken keyword. `target=coach` means the coaching journal for a person who
-  connected one, else the inbox named `coach`. The target must be a mounted inbox that is not switched off; anything else is
+  connected one, else the inbox named `coach`; who has both picks on the settings page. The target must be a mounted inbox that is not switched off; anything else is
   ignored and the keywords decide as usual. It is shown as sent "from the watch".
 
 **Jev** (`NOTES_JEV_KEY` set): after each transcription the worker asks TypeSafe's Jev
@@ -207,7 +207,9 @@ How the note reaches the coach depends on where the coach lives:
 2. On the server's account page, under "Voice notes", create a key.
 3. Paste it on this service's settings page, under "To your coach".
 
-The note lands in the coaching journal, and the coach reads it at the start of the next session.
+The note lands in the coaching journal, and the coach reads it at the start of the next session. Once connected, the
+settings page also changes the words, and for a person who has an inbox named `coach` too (below) it asks which of the two "Talk to
+coach" and the words both have go to. A note never goes to both; a word only one of them has always reaches that one.
 
 **As an agent that reads files**, for example Claude Code with
 [coachctl](https://github.com/OliverKrr/coachctl):
@@ -280,7 +282,7 @@ public key there as `public-key`, delete each file it has read, and check the en
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 | `NOTES_INBOX_USERS` | the owner | Addresses whose notes may go to the inboxes, comma separated |
 | `NOTES_COACH_URL` | empty | `<coaching-mcp address>/capture`; empty: no coaching journal is offered |
-| `NOTES_COACH_KEYWORDS` | `coach,coaching` | Words that send a note there |
+| `NOTES_COACH_KEYWORDS` | `coach,coaching` | The first words that send a note there; each person can change theirs |
 | `NOTES_HOOKS` | empty | `name=url\|keyword,keyword\|money word,money word;…`, e.g. `books=http://books:8080/voice\|expense\|bought,paid` |
 | `NOTES_HOOK_<NAME>_SECRET` | empty | Bearer secret for that hook; required for each |
 | `NOTES_HOOK_<NAME>_LABEL` | the name | What the page calls that hook |

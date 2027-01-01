@@ -135,7 +135,12 @@ class Worker:
         if not self._cfg.jev_key or not text:
             return None
         try:
-            s = self._ask(self._cfg, text, self.categories())
+            options = self.categories()
+            # Two coaches would split Jev's confidence; only the chosen one is asked about.
+            if inbox.coaches(self._cfg):
+                first = self._cfg.coach_inbox_first
+                options.pop(route.COACH if first else route.COACH_INBOX, None)
+            s = self._ask(self._cfg, text, options)
         except Exception as e:  # a suggestion is optional; the note is done either way
             log.warning("asking Jev about %s failed: %s", note_id, e)
             self._store.set_jev(note_id, "", 0.0, _short(e))
@@ -162,10 +167,12 @@ class Worker:
             route.Route(route.HOOK + n, h.keywords, h.money_keywords, name=h.label)
             for n, h in self._cfg.hooks.items()
         ]
-        # Before the inboxes: who connected a coach means that one, even if an inbox shares a word.
-        if self._cfg.can_coach:
-            out.append(route.Route(route.COACH, self._cfg.coach_keywords))
-        out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
+        inboxes = [
+            route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)
+        ]
+        # The journal and the inbox named coach may share words: the person's choice comes first.
+        journal = [route.Route(route.COACH, self._cfg.coach_keywords)] * self._cfg.can_coach
+        out += inboxes + journal if self._cfg.coach_inbox_first else journal + inboxes
         return tuple(out)
 
     def send(self, note_id: str, target: str, via: str = "page") -> bool:

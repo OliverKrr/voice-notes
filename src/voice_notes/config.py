@@ -104,6 +104,9 @@ class Config:
     coach_url: str = ""
     coach_key: str = ""
     coach_keywords: tuple[str, ...] = ("coach", "coaching")
+    # For a person with both a coaching server and an inbox named `coach`: whether the inbox takes
+    # "talk to coach" and the words both have. One note never goes to both.
+    coach_inbox_first: bool = False
     # The person this config is for; set per tenant.
     user_email: str = ""
     # What the linked Google account allows.
