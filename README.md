@@ -1,4 +1,4 @@
-# voice-notes
+# <img src="src/voice_notes/static/icon-192.png" width="40" alt=""> voice-notes
 
 [![ci](https://github.com/OliverKrr/voice-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/OliverKrr/voice-notes/actions/workflows/ci.yml)
 
@@ -8,7 +8,9 @@ default) and lists them on a web page with the audio, an editable transcript, an
 for the phone's share sheet. Optionally it routes each note on by its first words: to a mail
 address, Google Calendar or Tasks, your AI coach's journal, or a folder an agent reads as its inbox.
 
-<img src="docs/screenshots/notes-page.png" width="360" alt="The notes page on a phone: two notes with audio, transcript, the calendar entry one created, the routing suggestion and the Send selector">
+| Notes | Archive | Settings |
+| --- | --- | --- |
+| <img src="docs/screenshots/notes-page.png" width="270" alt="Two notes with audio and transcript; one became a calendar entry, the other has a suggestion where to send it"> | <img src="docs/screenshots/archive.png" width="270" alt="Notes that were sent on, with filters for the coach, tasks, work mail and an inbox"> | <img src="docs/screenshots/settings.png" width="270" alt="The settings for sending notes on by their first word"> |
 
 ## Run your own
 
@@ -296,6 +298,7 @@ public key there as `public-key`, delete each file it has read, and check the en
 ```sh
 just ci     # ruff + pytest
 just dev    # serve on :8080 with throwaway secrets, data in .data/
+just screenshots    # renew the pictures above from made-up notes (needs Chrome)
 ```
 
 ## Related projects

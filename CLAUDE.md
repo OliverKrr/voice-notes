@@ -15,5 +15,7 @@ them, and a server-rendered page lists them. `README.md` holds the API and the s
   `location`; the proxy rewrites HTML attributes, not JavaScript (the recorder takes its base from its form's `action`).
 - The page speaks English and German: the code holds the English text in `t()` (scripts: `say()`),
   `i18n.py` the German. `tests/test_i18n.py` fails on a missing or unused pair.
+- The README's screenshots show the page as it is now: after a change to it run `just screenshots`
+  and commit the pictures with it. They hold made-up notes only.
 - No secret has a default. The deployment (Docker Compose on the Pi) provides them; this repo
   holds code only, no notes and no keys.
