@@ -17,7 +17,8 @@ address, Google Calendar or Tasks, your AI coach's journal, or a folder an agent
 ## Run your own
 
 You need a host that runs Docker and is reachable over HTTPS from the phone (a Raspberry Pi or
-any small VPS works), an API key for an OpenAI-compatible Whisper endpoint, and a reverse proxy
+any small VPS works), an API key for an OpenAI-compatible Whisper endpoint (the default is
+[Scaleway](https://www.scaleway.com/en/generative-apis/), which runs in Paris), and a reverse proxy
 that authenticates you for the web page.
 
 1. Build and start the service; it keeps everything in `/data`:
