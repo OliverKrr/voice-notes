@@ -1,6 +1,7 @@
 """Server-rendered HTML. No build step; one small script for the share button."""
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from html import escape
 from pathlib import Path
@@ -351,6 +352,25 @@ def label(target: str, own: dict[str, str] | None = None) -> str:
     return names.get(target, target.capitalize())
 
 
+def with_side(body: str) -> str:
+    """The body with a menu of its sections on the left, built from its headings; one needs none."""
+    found: list[str] = []
+
+    def mark(m: re.Match[str]) -> str:
+        name = re.sub(r"<span.*?</span>|<[^>]+>", "", m[2], flags=re.S).strip()
+        known = re.search(r"\bid=[\"']?([\w-]+)", m[1])
+        anchor = known[1] if known else f"s{len(found) + 1}"
+        found.append(f'<a href="#{anchor}">{name}</a>')
+        return m[0] if known else f'<h2 id="{anchor}"{m[1]}>{m[2]}</h2>'
+
+    marked = re.sub(r"<h2([^>]*)>(.*?)</h2>", mark, body, flags=re.S)
+    if len(found) < 2:
+        return f'<div class="content">{body}</div>'
+    few = " few" if len(found) == 2 else ""
+    menu = f'<nav class="side{few}" aria-label="Menu">{"".join(found)}</nav>'
+    return f'<div class="withside">{menu}<div class="content">{marked}</div></div>'
+
+
 def page(cfg: Config, title: str, body: str, here: str = "") -> str:
     """The frame every page shares: icon, app name, page title and the places."""
     # Absolute URLs on purpose: the proxy rewrites root-absolute ones onto its login prefix.
@@ -377,7 +397,7 @@ def page(cfg: Config, title: str, body: str, here: str = "") -> str:
         f"{install}<title>{tab}</title><style>{STYLE}</style></head>"
         f'<body{words}><main><header class="top"><h1><img src="/static/icon-192.png" alt="">'
         f'<a href="/">{name}</a> <span>· {escape(title)}</span></h1><nav>{places}</nav></header>'
-        f"{body}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}{PUSH_JS}</script></body></html>"
+        f"{with_side(body)}</main><script>{SHARE_JS}{SELECT_JS}{RECORD_JS}{PUSH_JS}</script></body></html>"
     )
 
 
