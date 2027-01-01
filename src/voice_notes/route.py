@@ -14,6 +14,8 @@ PRIVATE = "private"
 MAIL = "mail:"  # a person's own mail target
 CALENDAR = "calendar"
 TASK = "task"
+# The journal of a coaching server; the colon keeps it apart from a hook someone named "coach".
+COACH = "coach:journal"
 # Words that may come before the keyword without changing what the note is about.
 FILLER = (
     "das ist ist was für fuer die den der das an in zum zur eine ein notiz session nachricht "

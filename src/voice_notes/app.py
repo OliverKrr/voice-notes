@@ -24,7 +24,7 @@ from fastapi.responses import (
     Response,
 )
 
-from . import connect, pages, push
+from . import connect, pages, push, route
 from .config import Config
 from .i18n import LANG, choose, t
 from .store import DONE, FAILED, FORMATS, NOTE_ID, Store, StoreError
@@ -170,7 +170,8 @@ def create_app(
         if TARGET.fullmatch(target):
             note = me.store.get(note_id)
             if note is not None and not note.category:
-                me.store.set_category(note_id, f"inbox:{target}")
+                coach = target == "coach" and me.cfg.can_coach
+                me.store.set_category(note_id, route.COACH if coach else f"inbox:{target}")
         if res.joined:
             me.worker.enqueue(note_id)
         logging.info("note %s part %d/%d (%d B)", note_id, n + 1, total, len(body))
@@ -317,8 +318,11 @@ def create_app(
         me: Tenant, request: Request, how: Callable[[dict[str, str]], None]
     ) -> HTMLResponse | RedirectResponse:
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        return attempt(me, lambda: how(form))
+
+    def attempt(me: Tenant, how: Callable[[], None]) -> HTMLResponse | RedirectResponse:
         try:
-            how(form)
+            how()
         except KeyError as e:
             raise HTTPException(404, "no such target") from e
         except SettingsError as e:
@@ -354,6 +358,11 @@ def create_app(
         return await save(
             me, request, lambda form: tenants.save_inbox(me, form.get("space", ""), form)
         )
+
+    # The address is the environment's (NOTES_COACH_URL); only the key is the person's.
+    @app.post("/settings/coach", response_model=None)
+    def save_coach(me: Me, key: Annotated[str, Form()] = "") -> HTMLResponse | RedirectResponse:
+        return attempt(me, lambda: tenants.connect_coach(me, key))
 
     @app.get("/sw.js")
     def service_worker(_me: Me) -> Response:

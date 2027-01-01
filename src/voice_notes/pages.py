@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-from . import inbox
+from . import inbox, route
 from .config import Config, InboxTarget, MailTarget
 from .i18n import LANG, NAMES, SCRIPT, t
 from .store import DONE, FAILED, Note
@@ -346,6 +346,7 @@ def label(target: str, own: dict[str, str] | None = None) -> str:
         "private": t("Private mail"),
         "calendar": t("Calendar"),
         "task": t("Task"),
+        route.COACH: t("Coach"),
     }
     return names.get(target, target.capitalize())
 
@@ -791,6 +792,31 @@ def _inboxes(cfg: Config, draft: InboxTarget | None, error: str) -> str:
     return out
 
 
+def _coach(cfg: Config) -> str:
+    """The person's coaching server; nothing when the environment names none."""
+    if not cfg.coach_url:
+        return ""
+    what = t(
+        "“Talk to coach” on the watch, and notes that start with one of these words, go to your "
+        "coaching journal: {words}. Your coach reads them at the next session.",
+        words=", ".join(cfg.coach_keywords),
+    )
+    where = t("Create the key on the account page of your coaching server, under “Voice notes”.")
+    form = (
+        f'<form class="settings" method="post" action="/settings/coach"><p>{escape(where)}</p>'
+        f'<p><label>{t("Key")}<br><input type="password" name="key" autocomplete="off" required>'
+        f'</label></p><button class="main">{t("Connect")}</button></form>'
+    )
+    if cfg.coach_key:
+        gone = t("Disconnect the coach?")
+        form = (
+            f'<p>{t("Connected.")}</p><form method="post" action="/settings/coach" '
+            f"onsubmit=\"return confirm('{gone}')\">"
+            f'<button class="danger">{t("Disconnect")}</button></form>'
+        )
+    return f"<h3>{t('To your coach')}</h3><p>{escape(what)}</p>{form}"
+
+
 def settings(
     cfg: Config,
     lang: str = "",
@@ -831,6 +857,7 @@ def settings(
 <p>{how}</p>
 <h3>{t("By mail")}</h3>
 {_mails(cfg, draft if isinstance(draft, MailTarget) else None, error)}
+{_coach(cfg)}
 {_inboxes(cfg, draft if isinstance(draft, InboxTarget) else None, error)}
 <h3>{t("To Google")}</h3>
 <form class="settings" method="post" action="/settings">{fields}

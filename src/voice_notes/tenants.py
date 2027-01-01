@@ -19,7 +19,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import inbox, push, route
+import httpx
+
+from . import hooks, inbox, push, route
 from .config import Config, InboxTarget, MailTarget, words
 from .i18n import t as text
 from .pages import label
@@ -120,6 +122,8 @@ def _check_words(cfg: Config, own: str, new: tuple[str, ...], old: tuple[str, ..
     others = [(m.id, m.name, m.keywords) for m in cfg.mails if not m.removed]
     others += [(route.CALENDAR, "", cfg.calendar_keywords), (route.TASK, "", cfg.task_keywords)]
     others += [(route.HOOK + n, h.label, h.keywords) for n, h in cfg.hooks.items()]
+    if cfg.can_coach:
+        others.append((route.COACH, "", cfg.coach_keywords))
     others += [(f"inbox:{s}", "", cfg.inboxes[s]) for s in inbox.mounted(cfg)]
     for target, name, keywords in others:
         if target != own:
@@ -217,6 +221,7 @@ class Tenants:
         secret = _read(home / "secrets.json")
         if token := secret.get("upload_token"):
             over["upload_token"] = token
+        over["coach_key"] = str(secret.get("coach_key", ""))
         if "google" in secret:  # {} after a disconnect: the environment's token stays off too
             link = secret["google"]
             over["google_refresh_token"] = link.get("refresh_token", "")
@@ -365,6 +370,29 @@ class Tenants:
                 space: {"keywords": list(new.keywords), "on": new.on}
             }
             _write(t.dir / "profile.json", profile | {"email": t.email, "inboxes": saved})
+            self._reload(t)
+
+    def connect_coach(self, t: Tenant, key: str) -> None:
+        """Keep the person's key for the coaching server, once that server accepts it. An empty
+        one disconnects. KeyError: no coaching server is configured."""
+        if not self._base.coach_url:
+            raise KeyError("coach")
+        key = key.strip()
+        if key:
+            # Anything else cannot stand in the header it is sent in.
+            if not re.fullmatch(r"[\x21-\x7e]{1,200}", key):
+                raise SettingsError(text("The coaching server does not know this key."))
+            try:
+                known = hooks.coach_accepts(self._base.coach_url, key)
+            except httpx.HTTPError as e:
+                log.warning("checking a coach key failed: %s", type(e).__name__)
+                raise SettingsError(
+                    text("The coaching server did not answer. Nothing was saved.")
+                ) from e
+            if not known:
+                raise SettingsError(text("The coaching server does not know this key."))
+        with self._lock:
+            self._save_secret(t.dir, coach_key=key)
             self._reload(t)
 
     def language(self, email: str) -> str:

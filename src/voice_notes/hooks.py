@@ -11,6 +11,7 @@ import httpx
 
 from .config import Config
 from .google import Created
+from .route import COACH
 from .store import Note
 
 
@@ -51,18 +52,22 @@ def parse(spec: str, env: dict[str, str]) -> dict[str, Hook]:
 
 
 def post(cfg: Config, name: str, note: Note) -> Created:
-    hook = cfg.hooks[name]
-    r = httpx.post(
-        hook.url,
-        headers={"Authorization": f"Bearer {hook.secret}"},
-        json={
-            "user": cfg.user_email,
-            "id": note.id,
-            "recorded_at": note.recorded_at,
-            "transcript": note.transcript,
-        },
-        timeout=90,
-    )
+    body = {"id": note.id, "recorded_at": note.recorded_at, "transcript": note.transcript}
+    if name == COACH:  # the person's own key says whose note it is
+        url, secret = cfg.coach_url, cfg.coach_key
+    else:
+        url, secret = cfg.hooks[name].url, cfg.hooks[name].secret
+        body["user"] = cfg.user_email
+    r = httpx.post(url, headers={"Authorization": f"Bearer {secret}"}, json=body, timeout=90)
     r.raise_for_status()
     body = r.json()
     return Created(str(body.get("title") or "")[:200], "", str(body.get("link") or ""))
+
+
+def coach_accepts(url: str, key: str) -> bool:
+    """Whether the coaching server knows this key. httpx.HTTPError: it did not say."""
+    r = httpx.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=10)
+    if r.status_code in (401, 403):
+        return False
+    r.raise_for_status()
+    return True

@@ -6,7 +6,7 @@ Receives voice notes from the [Voice Notes watch app](https://github.com/OliverK
 for Garmin watches ([Connect IQ Store](https://apps.garmin.com/apps/e931390f-b18c-4461-b535-8c3c7205a479)), transcribes them with Whisper through an OpenAI-compatible API (Scaleway by
 default) and lists them on a web page with the audio, an editable transcript, and share buttons
 for the phone's share sheet. Optionally it routes each note on by its first words: to a mail
-address, Google Calendar or Tasks, or a folder an agent reads as its inbox.
+address, Google Calendar or Tasks, your AI coach's journal, or a folder an agent reads as its inbox.
 
 <img src="docs/screenshots/notes-page.png" width="360" alt="The notes page on a phone: two notes with audio, transcript, the calendar entry one created, the routing suggestion and the Send selector">
 
@@ -160,9 +160,14 @@ any target, and the page shows where a note went or why it failed.
   user, since a send can be repeated. Words in the third field are everyday ones ("einkaufen"):
   they send a note only when it begins with them or tells "ich habe ..., wir waren ...", names an
   amount of money, and no other route's keyword matched. A shopping list stays a note.
+- **Coaching journal** (`NOTES_COACH_URL` set): the note goes to a
+  [coaching-mcp](https://github.com/OliverKrr/coaching-mcp) server, into the journal of the person whose
+  key it carries. Each person enters their own key on the settings page; the server checks it before it
+  is saved. Keywords: `NOTES_COACH_KEYWORDS`. See [Talk to an AI coach](#talk-to-an-ai-coach).
 - **Addressed by the watch:** an upload with `&target=<space>` (the watch app's "talk to coach"
   hand-over sends `target=coach`) files the note into that space's inbox right after
-  transcription, without a spoken keyword. The target must be a mounted inbox that is not switched off; anything else is
+  transcription, without a spoken keyword. `target=coach` means the coaching journal for a person who
+  connected one, else the inbox named `coach`. The target must be a mounted inbox that is not switched off; anything else is
   ignored and the keywords decide as usual. It is shown as sent "from the watch".
 
 **Jev** (`NOTES_JEV_KEY` set): after each transcription the worker asks TypeSafe's Jev
@@ -189,17 +194,28 @@ target appears as `mail:<id>`, which stays the same when it is renamed.
 
 ## Talk to an AI coach
 
-One use of an inbox: a training coach that runs as an agent, for example Claude Code with
-[coachctl](https://github.com/OliverKrr/coachctl).
+Say "Coach: my calf is tight today", or install
+[Coach Glance](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/coach-glance), whose "Talk to
+coach" opens the recorder already addressed: the note goes to the coach whatever you say. Coach Glance
+also shows the coach's daily note on the watch
+([setup guide for AI assistants](https://github.com/OliverKrr/garmin-connectiq/blob/main/apps/coach-glance/COACH_SETUP.md)).
+How the note reaches the coach depends on where the coach lives:
+
+**In Claude, ChatGPT or another AI app**, with a [coaching-mcp](https://github.com/OliverKrr/coaching-mcp) server:
+
+1. Set `NOTES_COACH_URL` to that server's public address followed by `/capture`.
+2. On the server's account page, under "Voice notes", create a key.
+3. Paste it on this service's settings page, under "To your coach".
+
+The note lands in the coaching journal, and the coach reads it at the start of the next session.
+
+**As an agent that reads files**, for example Claude Code with
+[coachctl](https://github.com/OliverKrr/coachctl):
 
 1. Mount the agent's inbox folder as `<NOTES_INBOX_DIR>/coach` and set `NOTES_INBOXES` to
    `coach=coach,training`.
 2. Tell the agent, in its `CLAUDE.md` or `AGENTS.md`, to read that folder at the start of a session,
    treat each file as a message from you, and delete it once handled.
-3. Say "Coach: my calf is tight today", or install
-   [Coach Glance](https://github.com/OliverKrr/garmin-connectiq/tree/main/apps/coach-glance), whose "Talk to
-   coach" opens the recorder already addressed. It also shows the coach's daily note on the watch
-   ([setup guide for AI assistants](https://github.com/OliverKrr/garmin-connectiq/blob/main/apps/coach-glance/COACH_SETUP.md)).
 
 ## Install on the phone
 
@@ -263,6 +279,8 @@ public key there as `public-key`, delete each file it has read, and check the en
 | `NOTES_INBOX_DIR` | empty | Directory holding one mounted inbox per space; empty turns inboxes off |
 | `NOTES_INBOXES` | empty | `space=keyword,keyword;space=…`, e.g. `coach=coaching,training;dev=raspberry pi,pi` |
 | `NOTES_INBOX_USERS` | the owner | Addresses whose notes may go to the inboxes, comma separated |
+| `NOTES_COACH_URL` | empty | `<coaching-mcp address>/capture`; empty: no coaching journal is offered |
+| `NOTES_COACH_KEYWORDS` | `coach,coaching` | Words that send a note there |
 | `NOTES_HOOKS` | empty | `name=url\|keyword,keyword\|money word,money word;…`, e.g. `books=http://books:8080/voice\|expense\|bought,paid` |
 | `NOTES_HOOK_<NAME>_SECRET` | empty | Bearer secret for that hook; required for each |
 | `NOTES_HOOK_<NAME>_LABEL` | the name | What the page calls that hook |

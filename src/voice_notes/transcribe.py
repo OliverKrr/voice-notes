@@ -111,8 +111,9 @@ class Worker:
             return None
         routes = self.routes()
         # Addressed by the watch app at upload (or picked on the page before the transcript
-        # came back): that inbox wins over keywords.
-        if note.category.startswith("inbox:") and note.category in {r.target for r in routes}:
+        # came back): the coach or that inbox wins over keywords.
+        addressed = note.category == route.COACH or note.category.startswith("inbox:")
+        if addressed and note.category in {r.target for r in routes}:
             return note.category, self.send(note_id, note.category, "watch")
         hit = route.match(text, routes)
         if hit:
@@ -161,6 +162,9 @@ class Worker:
             route.Route(route.HOOK + n, h.keywords, h.money_keywords, name=h.label)
             for n, h in self._cfg.hooks.items()
         ]
+        # Before the inboxes: who connected a coach means that one, even if an inbox shares a word.
+        if self._cfg.can_coach:
+            out.append(route.Route(route.COACH, self._cfg.coach_keywords))
         out += [route.Route(f"inbox:{s}", self._cfg.inboxes[s]) for s in inbox.available(self._cfg)]
         return tuple(out)
 
@@ -176,6 +180,8 @@ class Worker:
         elif target.startswith("inbox:") and space in inbox.available(self._cfg):
             ok = self.file(note_id, space)
         elif target.startswith(route.HOOK) and target.removeprefix(route.HOOK) in self._cfg.hooks:
+            ok = self.hand_over(note_id, target)
+        elif target == route.COACH and self._cfg.can_coach:
             ok = self.hand_over(note_id, target)
         else:
             return False

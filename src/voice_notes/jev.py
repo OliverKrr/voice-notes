@@ -43,6 +43,8 @@ def criteria(routes: tuple[route.Route, ...], removed: Iterable[str] = ()) -> di
         if r.target.startswith(route.HOOK):
             name = r.name or r.target.removeprefix(route.HOOK)
             out[r.target] = f"An entry for '{name}', about: {', '.join(r.keywords) or name}"
+        elif r.target == route.COACH:
+            out[r.target] = "A note to my coach: training, how I feel, sleep, pain, food"
         elif r.name:
             out[r.target] = f"A mail to '{r.name}', about: {', '.join(r.keywords) or r.name}"
         elif r.target in SHADOW_ONLY:

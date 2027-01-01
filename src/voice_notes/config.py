@@ -99,6 +99,11 @@ class Config:
     owner_email: str = ""
     # Whose notes may be filed into the space inboxes.
     inbox_users: tuple[str, ...] = ()
+    # A coaching server's address for notes (coaching-mcp's `/capture`); empty: not offered. The
+    # key is each person's own, from their settings page, never from the environment.
+    coach_url: str = ""
+    coach_key: str = ""
+    coach_keywords: tuple[str, ...] = ("coach", "coaching")
     # The person this config is for; set per tenant.
     user_email: str = ""
     # What the linked Google account allows.
@@ -155,6 +160,10 @@ class Config:
         hooks the deployment labels."""
         hooks = {f"hook:{n}": h.label for n, h in self.hooks.items() if h.label}
         return hooks | {m.id: m.name for m in self.mails if m.name}
+
+    @property
+    def can_coach(self) -> bool:
+        return bool(self.coach_url and self.coach_key)
 
     @property
     def can_calendar(self) -> bool:
@@ -216,6 +225,8 @@ class Config:
             google_web_client_secret=env.get("NOTES_GOOGLE_WEB_CLIENT_SECRET", ""),
             google_redirect_uri=env.get("NOTES_GOOGLE_REDIRECT_URI", ""),
             push_dir=Path(env["NOTES_PUSH_DIR"]) if env.get("NOTES_PUSH_DIR") else None,
+            coach_url=env.get("NOTES_COACH_URL", "").strip(),
+            coach_keywords=words(env.get("NOTES_COACH_KEYWORDS", "coach,coaching")),
             hooks=parse_hooks(env.get("NOTES_HOOKS", ""), dict(env)),
         )
 

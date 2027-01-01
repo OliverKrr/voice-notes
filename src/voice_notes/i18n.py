@@ -126,6 +126,23 @@ DE = {
     "Google account": "Google-Konto",
     "By mail": "Per Mail",
     "To Google": "An Google",
+    "Coach": "Coach",
+    "To your coach": "An deinen Coach",
+    "“Talk to coach” on the watch, and notes that start with one of these words, go to your "
+    "coaching journal: {words}. Your coach reads them at the next session.": "„Talk to coach“ auf "
+    "der Uhr und Notizen, die mit einem dieser Wörter beginnen, gehen in dein Coaching-Journal: "
+    "{words}. Dein Coach liest sie in der nächsten Session.",
+    "Create the key on the account page of your coaching server, under “Voice notes”.": "Den "
+    "Schlüssel erstellst du auf der Kontoseite deines Coaching-Servers unter „Sprachnotizen“.",
+    "Key": "Schlüssel",
+    "Connect": "Verbinden",
+    "Connected.": "Verbunden.",
+    "Disconnect": "Trennen",
+    "Disconnect the coach?": "Coach trennen?",
+    "The coaching server does not know this key.": "Der Coaching-Server kennt diesen Schlüssel "
+    "nicht.",
+    "The coaching server did not answer. Nothing was saved.": "Der Coaching-Server hat nicht "
+    "geantwortet. Es wurde nichts gespeichert.",
     "To a Claude inbox": "An einen Claude-Eingang",
     "A Claude session reads a note there as a request from you.": "Eine Claude-Sitzung liest eine "
     "Notiz dort als Auftrag von dir.",
