@@ -3,9 +3,13 @@
 import json
 import re
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from html import escape
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode
+
+from starlette.requests import Request
+from starlette.responses import RedirectResponse
 
 from . import inbox, route
 from .config import Config, InboxTarget, MailTarget
@@ -352,6 +356,40 @@ def label(target: str, own: dict[str, str] | None = None) -> str:
     return names.get(target, target.capitalize())
 
 
+# Whether the menu on the left is hidden, and the open page's query, which its switch keeps.
+# None: no switch, after a POST.
+MENU: ContextVar[tuple[bool, str | None]] = ContextVar("menu", default=(False, None))
+MENU_COOKIE = "menu={}; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax"
+
+
+def read_menu(query: str, cookie: str) -> None:
+    kept = urlencode([(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "menu"])
+    MENU.set((bool(re.search(r"(?:^|;)\s*menu=off\s*(?:;|$)", cookie)), kept))
+
+
+def fold(word: str, label: str, few: str) -> str:
+    """The switch that hides or shows the menu: a link to the same page, answered with a cookie."""
+    query = MENU.get()[1]
+    if query is None:
+        return ""
+    kept = escape(query + "&") if query else ""
+    return f'<a class="fold{few}" href="?{kept}menu={word}">{label}</a>'
+
+
+def switched(request: Request) -> RedirectResponse | None:
+    """Reads the choice about the menu; a tap on its switch gets the same page and the cookie."""
+    query = request.url.query
+    if request.method != "GET":
+        return None
+    read_menu(query, request.headers.get("cookie", ""))
+    want = request.query_params.get("menu")
+    if want not in ("on", "off"):
+        return None
+    kept = MENU.get()[1]
+    to = "/" + request.url.path.lstrip("/") + (f"?{kept}" if kept else "")
+    return RedirectResponse(to, 303, {"Set-Cookie": MENU_COOKIE.format(want)})
+
+
 def with_side(body: str) -> str:
     """The body with a menu of its sections on the left, built from its headings; one needs none."""
     found: list[str] = []
@@ -367,6 +405,10 @@ def with_side(body: str) -> str:
     if len(found) < 2:
         return f'<div class="content">{body}</div>'
     few = " few" if len(found) == 2 else ""
+    if MENU.get()[0]:
+        show = fold("on", f"☰ {t('Show menu')}", few)
+        return f'<div class="content">{show}{body}</div>'
+    found.insert(0, fold("off", f"« {t('Hide menu')}", ""))
     menu = f'<nav class="side{few}" aria-label="Menu">{"".join(found)}</nav>'
     return f'<div class="withside">{menu}<div class="content">{marked}</div></div>'
 

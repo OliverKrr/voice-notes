@@ -74,7 +74,7 @@ def create_app(
         email = request.headers.get(cfg.user_header, "") if cfg.user_header else ""
         saved = tenants.language(email.strip().lower())
         LANG.set(choose(saved, request.headers.get("accept-language", "")))
-        return await call_next(request)
+        return pages.switched(request) or await call_next(request)
 
     def from_token(request: Request) -> Tenant:
         """The person whose upload token the watch sent."""

@@ -945,3 +945,14 @@ def test_tab_title_names_the_app(route_env):
     client = route_env[0]
     assert "<title>Voice notes</title>" in client.get("/", headers=PROXY).text
     assert "<title>Archive · Voice notes</title>" in client.get("/archive", headers=PROXY).text
+
+
+def test_the_menu_can_be_hidden_and_stays_so(env) -> None:
+    client = env[0]
+    r = client.get("/settings?menu=off&a=1", headers=PROXY, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings?a=1"
+    assert r.headers["set-cookie"].startswith("menu=off; Max-Age=")
+    page = client.get("/settings", headers=PROXY).text
+    assert '<nav class="side' in page and 'href="?menu=off">« ' in page
+    page = client.get("/settings", headers={**PROXY, "Cookie": "menu=off"}).text
+    assert '<nav class="side' not in page and 'href="?menu=on">☰ ' in page

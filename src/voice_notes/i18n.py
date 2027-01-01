@@ -10,6 +10,8 @@ DE = {
     "Notes": "Notizen",
     "Archive": "Archiv",
     "Settings": "Einstellungen",
+    "Hide menu": "Menü ausblenden",
+    "Show menu": "Menü einblenden",
     # targets and categories
     "Work mail": "Arbeitsmail",
     "Private mail": "Private Mail",
