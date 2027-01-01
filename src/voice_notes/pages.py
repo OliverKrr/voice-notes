@@ -15,7 +15,7 @@ STYLE = (
     (Path(__file__).parent / "static" / "cockpit.css").read_text()
     + """
 /* Only what the shared cockpit.css does not have. */
-.note { scroll-margin-top:100px; }
+.note { scroll-margin-top:14px; }
 .note .meta { display:flex; justify-content:space-between; gap:8px; }
 .note .meta label { display:none; }
 audio { width:100%; height:40px; margin:8px 0 4px; }

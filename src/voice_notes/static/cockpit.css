@@ -23,7 +23,7 @@ body { margin:0; background:var(--bg); color:var(--fg);
 main { max-width:780px; margin:auto; padding:0 14px 48px; }
 a { color:var(--link); text-underline-offset:2px; }
 /* The top bar: icon, app name, page name, then the app's places as pills. */
-header.top { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line);
+header.top { background:var(--bg); border-bottom:1px solid var(--line);
   margin:0 -14px 12px; padding:10px 14px 8px; }
 header.top h1 { display:flex; align-items:center; gap:8px; font-size:1.15rem; margin:0; }
 header.top h1 img { width:28px; height:28px; border-radius:7px; }
