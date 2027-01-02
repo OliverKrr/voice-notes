@@ -12,6 +12,8 @@ address, Google Calendar or Tasks, your AI coach's journal, or a folder an agent
 
 The same with pictures, and what goes well with it: [oliverkrr.de/projects/voice-notes](https://oliverkrr.de/projects/voice-notes/)
 
+The whole way, step by step: [One lap: from a spoken note to tomorrow's session](https://oliverkrr.de/posts/one-lap/)
+
 | Notes | Archive | Settings |
 | --- | --- | --- |
 | <img src="docs/screenshots/notes-page.png" width="270" alt="Two notes with audio and transcript; one became a calendar entry, the other has a suggestion where to send it"> | <img src="docs/screenshots/archive.png" width="270" alt="Notes that were sent on, with filters for the coach, tasks, work mail and an inbox"> | <img src="docs/screenshots/settings.png" width="270" alt="The settings for sending notes on by their first word"> |
