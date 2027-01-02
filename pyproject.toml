@@ -5,7 +5,7 @@ description = "Receives voice notes from a Garmin watch, transcribes them and sh
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.168.4",
+    "fastapi>=0.170.4",
     "httpx>=0.29.0",
     "python-multipart>=0.0.37",
     "tzdata>=2025.2",
